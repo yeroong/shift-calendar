@@ -85,7 +85,7 @@ function load() {
 function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 
 const today = new Date();
-const ui = { sheet: false, tab: S.settings.firstTab, y: today.getFullYear(), m: today.getMonth(), sel: ymd(today), calId: 'me', edit: false, dayTab: 'shift', repTab: 'work', q: '', label: '' };
+const ui = { sheet: false, tab: S.settings.firstTab === 'team' ? 'cal' : S.settings.firstTab, y: today.getFullYear(), m: today.getMonth(), sel: ymd(today), calId: 'me', edit: false, dayTab: 'shift', repTab: 'work', q: '', label: '' };
 let draft = null, draftKind = '', modalKind = '';
 
 const typeById = id => S.types.find(t => t.id === id);
@@ -263,7 +263,7 @@ function viewCal() {
   let cells = '';
   dates.forEach((d, i) => {
     const ds = ymd(d), hn = holidayName(d), day = isMe ? (S.days[ds] || {}) : {}, out = d.getMonth() !== ui.m;
-    const payday = isMe && st.showPayday && d.getDate() === +st.payday;
+    const payday = false;
     const cls = ['cell', out && 'out', ds === ui.sel && 'sel', ds === tds && 'today', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', hn && 'hol', payday && 'pay'].filter(Boolean).join(' ');
     const l = st.lunar ? lunar(d) : null, showL = l && (st.lunarAlways || l.d === 1 || l.d === 15);
     const sid = out && !st.showAdjacent ? null : shiftOf(cal, ds);
@@ -298,23 +298,18 @@ function dayPanel(cal) {
       <h2 style="margin:0">${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW[d.getDay()]}) ${badge(cur)} ${day.sticker && isMe ? esc(day.sticker) : ''}</h2>
       ${isMe ? '<button class="fit" data-act="sticker-open" aria-label="스티커">🙂</button>' : ''}
       <button class="ghost fit" data-act="day" data-id="1" aria-label="다음 날">›</button></div>
-    <div class="sub">음력 ${l.leap ? '윤' : ''}${l.m}월 ${l.d}일${hn ? ' · ' + esc(hn) : ''}${t && !t.off ? ` · 🕒 ${t.start}~${t.end}` : ''}${isMe ? ' · 💰 ' + won(info.total) : ''}${isOv ? ' · 직접 지정' : ''}</div>`;
-  if (ui.edit || !isMe) ui.dayTab = 'shift';
-  if (isMe && !ui.edit) h += `<div class="subtabs">${[['memo', '메모'], ['shift', '근무'], ['pay', '급여']].map(([k, n]) => `<button class="${ui.dayTab === k ? 'on' : ''}" data-act="day-tab" data-id="${k}">${n}</button>`).join('')}</div>`;
+    <div class="sub">음력 ${l.leap ? '윤' : ''}${l.m}월 ${l.d}일${hn ? ' · ' + esc(hn) : ''}${t && !t.off ? ` · 🕒 ${t.start}~${t.end}` : ''}${isOv ? ' · 직접 지정' : ''}</div>`;
+  if (ui.edit || !isMe || ui.dayTab === 'pay') ui.dayTab = 'shift';
+  if (isMe && !ui.edit) h += `<div class="subtabs">${[['memo', '메모'], ['shift', '근무']].map(([k, n]) => `<button class="${ui.dayTab === k ? 'on' : ''}" data-act="day-tab" data-id="${k}">${n}</button>`).join('')}</div>`;
   if (ui.dayTab === 'shift') {
     h += `<h3>${ui.edit ? '빠른 입력: 근무를 누르면 다음 날로 넘어갑니다' : '근무 선택'}</h3><div class="chips">`
       + S.types.filter(x => !x.hidden || x.id === cur).map(x => `<button class="chip ${x.id === cur ? 'cur' : ''}" style="background:${esc(x.color)};color:${textOn(x.color)}" data-act="set-shift" data-id="${x.id}">${esc(x.name)}</button>`).join('')
       + `<button class="chip plain" data-act="set-shift" data-id="">없음</button>${isOv ? '<button class="chip plain" data-act="set-shift" data-id="__auto">패턴으로</button>' : ''}
       ${cal.pattern && !ui.edit ? '<button class="chip plain" data-act="push-day" title="이 날부터 패턴을 하루 미룹니다">» 미루기</button>' : ''}</div>`;
-    if (isMe && !ui.edit) h += `<h3>근태</h3><div class="chips">${S.leaveTypes.map(x => `<button class="chip plain ${day.leave === x.id ? 'on' : ''}" data-act="set-leave" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div>`;
-  } else if (ui.dayTab === 'memo') {
-    h += `<div class="list">${memosOn(ds).map(m => memoHtml(m, ds)).join('') || '<div class="sub">메모가 없습니다</div>'}</div><button class="pri" style="width:100%;margin-top:8px" data-act="memo-new">+ 새 메모</button>`;
+    if (isMe && !ui.edit) h += `<h3>근태</h3><div class="chips">${S.leaveTypes.map(x => `<button class="chip plain ${day.leave === x.id ? 'on' : ''}" data-act="set-leave" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div>
+      <h3>연장근무 (시간)</h3>${S.otTypes.map(o => `<div class="row" style="margin-bottom:6px"><span>${esc(o.name)}</span><input type="number" min="0" step="0.5" class="fit" style="width:100px" data-ch="ot" data-id="${o.id}" value="${esc((day.ot || {})[o.id] || '')}" placeholder="0" aria-label="${esc(o.name)} 시간"></div>`).join('')}`;
   } else {
-    h += `<h3>오버타임 (시간)</h3>${S.otTypes.map(o => `<div class="row" style="margin-bottom:6px"><span>${esc(o.name)} <span class="sub">×${o.rate}</span></span><input type="number" min="0" step="0.5" class="fit" style="width:100px" data-ch="ot" data-id="${o.id}" value="${esc((day.ot || {})[o.id] || '')}" placeholder="0" aria-label="${esc(o.name)} 시간"></div>`).join('')}
-      <h3>추가 급여</h3><div class="list">${(day.extra || []).map(e => `<div><span class="grow">${esc(e.name)}</span><b>${won(e.amount)}</b><button class="ghost danger" data-act="extra-del" data-id="${e.id}" aria-label="삭제">✕</button></div>`).join('')}</div>
-      <div class="row"><input id="exName" placeholder="항목 (예: 교통비)"><input id="exAmt" type="number" class="fit" style="width:110px" placeholder="금액" aria-label="금액"><button class="fit pri" data-act="extra-add">추가</button></div>
-      <table style="margin-top:10px"><tr><td class="l">기본 (${hrs(info.work)})</td><td class="r">${won(info.base)}</td></tr><tr><td class="l">야간·휴일 가산</td><td class="r">${won(info.nightPay + info.holPay)}</td></tr>
-      <tr><td class="l">오버타임 (${hrs(info.ot)})</td><td class="r">${won(info.otPay)}</td></tr><tr><td class="l">수당·일당·추가</td><td class="r">${won(info.fixed + info.extra)}</td></tr><tr><th class="l">이 날 합계</th><th class="r">${won(info.total)}</th></tr></table>`;
+    h += `<div class="list">${memosOn(ds).map(m => memoHtml(m, ds)).join('') || '<div class="sub">메모가 없습니다</div>'}</div><button class="pri" style="width:100%;margin-top:8px" data-act="memo-new">+ 새 메모</button>`;
   }
   return h + '</div>';
 }
@@ -343,7 +338,6 @@ function viewNow() {
     <button class="ghost fit" data-act="day" data-id="1" aria-label="다음 날">›</button></div>
     <div class="list" style="text-align:left;margin-top:10px">
       <div><span class="grow">🕒 근무 시간</span><b>${t && !t.off ? `${t.start}~${t.end} (${hrs(info.work)})` : '근무 정보가 없어요'}</b></div>
-      <div><span class="grow">💰 예상 급여</span><b>${won(info.total)}</b></div>
       <div><span class="grow">근태</span><b>${info.lt ? esc(info.lt.name) : '-'}</b></div>
       <div><span class="grow">다음 3일</span><span>${next}</span></div></div></div>
   <div class="card"><h2>메모</h2><div class="list">${memosOn(ds).map(m => memoHtml(m, ds)).join('') || '<div class="sub">메모가 없습니다</div>'}</div>
@@ -365,6 +359,7 @@ function viewRep() {
   const cal = curCal(), dates = periodDates(ui.y, ui.m), r = stats(cal, dates), ws = S.settings.weekStart, f = d => `${d.getMonth() + 1}/${d.getDate()}`;
   const dl = arr => arr.map(d => `<span style="${d.getDay() === 0 || holidayName(d) ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''}">${d.getDate()}(${DOW[d.getDay()]})</span>`).join(', ');
   let body = '';
+  if (ui.repTab === 'pay') ui.repTab = 'work';
   if (ui.repTab === 'work') {
     let weeks = '', n = 0;
     for (let s = addDays(dates[0], -((dates[0].getDay() - ws + 7) % 7)); s <= dates[dates.length - 1]; s = addDays(s, 7)) {
@@ -393,7 +388,7 @@ function viewRep() {
   }
   return `${backBar('보고서')}${monthNav()}
   <div class="card"><div class="row">${calSelect()}<span class="sub fit">${f(dates[0])} ~ ${f(dates[dates.length - 1])}</span></div>
-    <div class="subtabs" style="margin-bottom:0">${[['work', '이달 근무'], ['pay', '예상 급여'], ['leave', '근태']].map(([k, n]) => `<button class="${ui.repTab === k ? 'on' : ''}" data-act="rep-tab" data-id="${k}">${n}</button>`).join('')}</div></div>${body}`;
+    <div class="subtabs" style="margin-bottom:0">${[['work', '이달 근무'], ['leave', '근태']].map(([k, n]) => `<button class="${ui.repTab === k ? 'on' : ''}" data-act="rep-tab" data-id="${k}">${n}</button>`).join('')}</div></div>${body}`;
 }
 function viewMemos() {
   const labels = [...new Set(S.memos.map(m => m.label).filter(Boolean))], q = ui.q.trim().toLowerCase();
@@ -412,24 +407,21 @@ function viewSet() {
   const chk = (k, label) => `<label class="chk"><input type="checkbox" data-ch="set" data-k="${k}" ${s[k] ? 'checked' : ''}>${label}</label>`;
   const sel = (k, label, opts) => `<div><label>${label}</label><select data-ch="set" data-k="${k}">${opts.map(([v, n]) => `<option value="${v}" ${String(s[k]) === String(v) ? 'selected' : ''}>${n}</option>`).join('')}</select></div>`;
   return `<div class="card"><h2>근무 종류</h2>
-    <div class="list">${S.types.map((t, i) => `<div style="${t.hidden ? 'opacity:.45' : ''}">${badge(t.id)}<span class="grow">${esc(t.name)}<div class="sub">${t.off ? '휴무' : `${t.start}~${t.end} · 휴게 ${t.breakMin}분`}${t.wage ? ' · 시급 ' + won(t.wage) : ''}${t.hidden ? ' · 감춤' : ''}</div></span>
+    <div class="list">${S.types.map((t, i) => `<div style="${t.hidden ? 'opacity:.45' : ''}">${badge(t.id)}<span class="grow">${esc(t.name)}<div class="sub">${t.off ? '휴무' : `${t.start}~${t.end} · 휴게 ${t.breakMin}분`}${t.hidden ? ' · 감춤' : ''}</div></span>
       <button class="ghost fit" data-act="type-move" data-id="${t.id}" data-x="-1" aria-label="위로" ${i ? '' : 'disabled'}>↑</button><button class="ghost fit" data-act="type-move" data-id="${t.id}" data-x="1" aria-label="아래로" ${i < S.types.length - 1 ? '' : 'disabled'}>↓</button>
       <button class="fit" data-act="type-edit" data-id="${t.id}">편집</button></div>`).join('')}</div>
     <button class="pri" style="margin-top:10px;width:100%" data-act="type-new">+ 근무 종류 추가</button></div>
   <div class="card"><h2>근태 종류</h2><div class="list">${S.leaveTypes.map(x => `<div><span class="grow">${esc(x.name)}<div class="sub">연차 ${x.days}일 차감 · ${x.paid ? '유급' : '무급'}</div></span><button class="ghost danger fit" data-act="leave-del" data-id="${x.id}" aria-label="삭제">✕</button></div>`).join('')}</div>
     <div class="row"><input id="lvName" placeholder="이름 (예: 교육)"><input id="lvDays" type="number" step="0.5" min="0" value="0" class="fit" style="width:70px" aria-label="차감 일수"><label class="chk fit"><input type="checkbox" id="lvPaid">유급</label><button class="fit pri" data-act="leave-add">추가</button></div></div>
-  <div class="card"><h2>오버타임 종류</h2><div class="list">${S.otTypes.map(x => `<div><span class="grow">${esc(x.name)}<div class="sub">시급 × ${x.rate}</div></span><button class="ghost danger fit" data-act="ot-del" data-id="${x.id}" aria-label="삭제">✕</button></div>`).join('')}</div>
-    <div class="row"><input id="otName" placeholder="이름 (예: 휴일 연장)"><input id="otRate" type="number" step="0.1" min="0" value="1.5" class="fit" style="width:80px" aria-label="배율"><button class="fit pri" data-act="ot-add">추가</button></div></div>
+  <div class="card"><h2>연장근무 종류</h2><div class="list">${S.otTypes.map(x => `<div><span class="grow">${esc(x.name)}</span><button class="ghost danger fit" data-act="ot-del" data-id="${x.id}" aria-label="삭제">✕</button></div>`).join('')}</div>
+    <div class="row"><input id="otName" placeholder="이름 (예: 휴일 연장)"><button class="fit pri" data-act="ot-add">추가</button></div></div>
   <div class="card"><h2>화면</h2>
-    <div class="row">${sel('firstTab', '첫 화면', [['cal', '달력'], ['team', '함께보기'], ['now', '오늘'], ['alarm', '알람']])}${sel('theme', '화면 모드', [['auto', '기기 설정'], ['light', '라이트'], ['dark', '다크']])}</div>
+    <div class="row">${sel('firstTab', '첫 화면', [['cal', '달력'], ['now', '오늘'], ['alarm', '알람']])}${sel('theme', '화면 모드', [['auto', '기기 설정'], ['light', '라이트'], ['dark', '다크']])}</div>
     <div class="row">${sel('shape', '근무 배지 모양', [['square', '네모'], ['circle', '원']])}${sel('fontScale', '근무 글자 크기', [[1, '1'], [2, '2'], [3, '3']])}</div></div>
   <div class="card"><h2>달력</h2>
     <div class="row">${sel('weekStart', '시작 요일', [[0, '일요일'], [1, '월요일']])}${sel('lunarAlways', '음력 표시 주기', [['', '보통 (1·15일)'], ['1', '항상']])}</div>
-    ${chk('sixWeeks', '달력 6주 고정')}${chk('showPayday', '급여일 표시')}${chk('showMonthMemo', '월별 메모')}${chk('showAdjacent', '이전 / 다음달 근무')}${chk('showOt', '오버타임 표시')}${chk('showWeekNo', '주차 표시')}${chk('lunar', '음력 표시')}${chk('holidays', '공휴일 표시')}${chk('showChanged', '변경 근무 강조')}</div>
-  <div class="card"><h2>급여 · 연차</h2>
-    <div class="row">${num('wage', '기본 시급(원)', 10)}${num('allowance', '월 고정수당(원)', 1000)}</div>
-    <div class="row">${num('nightRate', '야간 가산', 0.1)}${num('holRate', '휴일 가산', 0.1)}${num('leaveTotal', '연간 연차(일)', 0.5)}</div>
-    <div class="row">${num('payday', '급여일(일)', 1)}${num('periodStart', '합산 시작일(1=이달 1일~말일)', 1)}</div></div>
+    ${chk('sixWeeks', '달력 6주 고정')}${chk('showMonthMemo', '월별 메모')}${chk('showAdjacent', '이전 / 다음달 근무')}${chk('showOt', '연장근무 표시')}${chk('showWeekNo', '주차 표시')}${chk('lunar', '음력 표시')}${chk('holidays', '공휴일 표시')}${chk('showChanged', '변경 근무 강조')}</div>
+  <div class="card"><h2>연차</h2><div class="row">${num('leaveTotal', '연간 연차(일)', 0.5)}<div></div></div></div>
   <div class="card"><h2>외부 캘린더</h2>
     <div class="sub">현재 달부터 1년치 근무와 메모를 .ics 파일로 내보내 구글/애플/삼성 캘린더에 넣거나, .ics 일정을 메모로 가져옵니다.</div>
     <div class="row" style="margin-top:8px"><button data-act="ics-export">.ics 내보내기</button><button data-act="ics-import">.ics 가져오기</button></div></div>
@@ -478,8 +470,6 @@ function typeModal() {
     <h3>근무 시간</h3>
     <div class="row"><div><label>시작 시각</label><input type="time" id="tStart" value="${esc(t.start)}"></div><div><label>종료 시각</label><input type="time" id="tEnd" value="${esc(t.end)}"></div><div><label>휴게(분)</label><input type="number" id="tBreak" min="0" value="${esc(t.breakMin)}"></div></div>
     <div class="sub">시작과 종료가 같으면 24시간 근무로 계산합니다.</div>
-    <h3>급여</h3>
-    <div class="row"><div><label>시급(비우면 기본 시급)</label><input type="number" id="tWage" min="0" value="${esc(t.wage)}"></div><div><label>기타 수당(1회)</label><input type="number" id="tAllow" min="0" value="${esc(t.allow)}"></div><div><label>일당</label><input type="number" id="tDaily" min="0" value="${esc(t.daily)}"></div></div>
     <div class="row" style="margin-top:16px">${!isNew ? '<button class="danger fit" data-act="type-del">삭제</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="type-save">저장</button></div>`);
 }
 function memoModal() {
@@ -660,7 +650,7 @@ const ACT = {
   'rep-tab': id => { ui.repTab = id; },
   'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; closeModal(); },
   'menu-open': () => {
-    modal(`<h2>근무표</h2><div class="list">${S.calendars.map(c => `<div data-act="menu-cal" data-id="${c.id}" style="cursor:pointer"><span class="dot" style="background:${esc(c.color)}"></span><span class="grow">${esc(c.name)}</span>${c.id === ui.calId ? '<b>✓</b>' : ''}</div>`).join('')}</div>
+    modal(`<h2>메뉴</h2><div class="list">${S.calendars.length < 2 ? '' : S.calendars.map(c => `<div data-act="menu-cal" data-id="${c.id}" style="cursor:pointer"><span class="dot" style="background:${esc(c.color)}"></span><span class="grow">${esc(c.name)}</span>${c.id === ui.calId ? '<b>✓</b>' : ''}</div>`).join('')}</div>
       <button style="width:100%;margin-top:10px" data-act="cal-edit" data-id="${curCal().id}">패턴 · 미루기 편집</button>
       <button class="${ui.edit ? 'on' : ''}" style="width:100%;margin-top:8px" data-act="edit-mode">✏️ 하루씩 빠른 입력 ${ui.edit ? '끄기' : '켜기'}</button>
       <div class="row" style="margin-top:8px"><button data-act="tab" data-id="set">⚙️ 설정</button><button data-act="close">닫기</button></div>`);
@@ -770,7 +760,7 @@ const ACT = {
   'type-save': () => {
     const name = $('#tName').value.trim();
     if (!name) { toast('이름을 입력하세요'); return false; }
-    Object.assign(draft, { name, short: $('#tShort').value.trim() || name.slice(0, 1), color: $('#tColor').value, off: $('#tOff').checked, hidden: $('#tHidden').checked, plain: $('#tPlain').checked, start: $('#tStart').value || '00:00', end: $('#tEnd').value || '00:00', breakMin: Math.max(0, +$('#tBreak').value || 0), wage: $('#tWage').value, allow: $('#tAllow').value, daily: $('#tDaily').value });
+    Object.assign(draft, { name, short: $('#tShort').value.trim() || name.slice(0, 1), color: $('#tColor').value, off: $('#tOff').checked, hidden: $('#tHidden').checked, plain: $('#tPlain').checked, start: $('#tStart').value || '00:00', end: $('#tEnd').value || '00:00', breakMin: Math.max(0, +$('#tBreak').value || 0) });
     const i = S.types.findIndex(t => t.id === draft.id);
     if (i >= 0) S.types[i] = draft; else S.types.push(draft);
     save(); closeModal();
@@ -781,7 +771,7 @@ const ACT = {
   },
   'leave-add': () => { const name = $('#lvName').value.trim(); if (!name) return toast('이름을 입력하세요'); S.leaveTypes.push({ id: uid(), name, days: Math.max(0, +$('#lvDays').value || 0), paid: $('#lvPaid').checked }); save(); },
   'leave-del': id => { S.leaveTypes = S.leaveTypes.filter(x => x.id !== id); save(); },
-  'ot-add': () => { const name = $('#otName').value.trim(); if (!name) return toast('이름을 입력하세요'); S.otTypes.push({ id: uid(), name, rate: Math.max(0, +$('#otRate').value || 1) }); save(); },
+  'ot-add': () => { const name = $('#otName').value.trim(); if (!name) return toast('이름을 입력하세요'); S.otTypes.push({ id: uid(), name, rate: 1.5 }); save(); },
   'ot-del': id => { S.otTypes = S.otTypes.filter(x => x.id !== id); save(); },
   close: () => { if (modalKind === 'sheet') ui.sheet = false; closeModal(); },
   // 알람
@@ -871,7 +861,7 @@ function boot() {
   const m = location.hash.match(/^#import=(.+)$/);
   if (m) {
     history.replaceState(null, '', location.pathname);
-    try { if (confirm('공유받은 근무표를 가져올까요?')) { const c = importCode(m[1]); ui.tab = 'team'; toast(`'${c.name}' 근무표를 가져왔습니다`); } }
+    try { if (confirm('공유받은 근무표를 가져올까요?')) { const c = importCode(m[1]); ui.calId = c.id; toast(`'${c.name}' 근무표를 가져왔습니다`); } }
     catch (e) { toast('공유 링크가 올바르지 않습니다'); }
   }
   render();
