@@ -13,7 +13,7 @@ const mins = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; 
 const won = n => Math.round(n).toLocaleString('ko-KR') + '원';
 const hrs = n => (Math.round(n * 10) / 10).toLocaleString('ko-KR') + '시간';
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
-const COLORS = ['#2f6fed', '#e5484d', '#f59e0b', '#10b981', '#8b5cf6', '#db2777', '#64748b'];
+const COLORS = ['#3a3f4b', '#2f6fed', '#e5484d', '#f59e0b', '#10b981', '#8b5cf6', '#db2777', '#64748b'];
 const STICKERS = ['😀', '😴', '🥳', '😷', '🤒', '💪', '🏃', '🍔', '🍺', '☕', '🎂', '🎉', '✈️', '🏖️', '⛳', '🎬', '🏥', '💊', '💰', '🛒', '🚗', '📚', '❤️', '⭐', '☀️', '🌧️', '⛄', '🐶', '🐱', '🏠', '📞', '✅'];
 function textOn(hex) {
   const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
@@ -43,12 +43,12 @@ const PRESETS = [
   { name: '당비휴', seq: 'TBO' }, { name: '당비비', seq: 'TBB' }, { name: '당비 (격일)', seq: 'TB' }, { name: '주 5일 (월~금)', seq: 'DDDDDOO' },
 ].map(p => ({ name: p.name, seq: p.seq.split('') }));
 function defaults() {
-  const T = (id, name, short, color, start, end, breakMin, off) => ({ id, name, short, color, start, end, breakMin, off, hidden: false, wage: '', allow: '', daily: '' });
+  const T = (id, name, short, color, start, end, breakMin, off) => ({ id, name, short, color, start, end, breakMin, off, plain: !!off, hidden: false, wage: '', allow: '', daily: '' });
   return {
     types: [
       T('D', '주간', '주', '#f59e0b', '07:00', '15:00', 60, false), T('E', '오후', '오', '#10b981', '15:00', '23:00', 60, false),
       T('N', '야간', '야', '#4f46e5', '23:00', '07:00', 60, false), T('T', '당직', '당', '#db2777', '09:00', '09:00', 120, false),
-      T('B', '비번', '비', '#9ca3af', '00:00', '00:00', 0, true), T('O', '휴무', '휴', '#fca5a5', '00:00', '00:00', 0, true),
+      T('B', '비번', '비', '#e5484d', '00:00', '00:00', 0, true), T('O', '휴무', '휴', '#e5484d', '00:00', '00:00', 0, true),
     ],
     calendars: [{ id: 'me', name: '내 근무', color: '#2f6fed', pattern: null, pushes: [], overrides: {} }],
     days: {},        // 날짜별: { ot:{종류:시간}, leave:근태id, sticker, extra:[{id,name,amount}] }
@@ -59,7 +59,7 @@ function defaults() {
     otTypes: [{ id: 'ot1', name: '오버타임 1', rate: 1.5 }, { id: 'ot2', name: '오버타임 2', rate: 2 }],
     settings: {
       weekStart: 0, lunar: true, lunarAlways: false, holidays: true, theme: 'auto', firstTab: 'cal', sixWeeks: false, showPayday: true, showMonthMemo: true,
-      showAdjacent: true, showOt: true, showWeekNo: false, showChanged: true, shape: 'square', fontScale: 1,
+      showAdjacent: true, showOt: true, showWeekNo: false, showChanged: true, shape: 'circle', fontScale: 1,
       wage: 10320, nightRate: 0.5, holRate: 0.5, allowance: 0, leaveTotal: 15, payday: 25, periodStart: 1, alarms: false,
     },
   };
@@ -75,8 +75,8 @@ function load() {
 function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 
 const today = new Date();
-const ui = { tab: S.settings.firstTab, y: today.getFullYear(), m: today.getMonth(), sel: ymd(today), calId: 'me', edit: false, dayTab: 'shift', repTab: 'work', q: '', label: '' };
-let draft = null, draftKind = '';
+const ui = { sheet: false, tab: S.settings.firstTab, y: today.getFullYear(), m: today.getMonth(), sel: ymd(today), calId: 'me', edit: false, dayTab: 'shift', repTab: 'work', q: '', label: '' };
+let draft = null, draftKind = '', modalKind = '';
 
 const typeById = id => S.types.find(t => t.id === id);
 const curCal = () => S.calendars.find(c => c.id === ui.calId) || S.calendars[0];
@@ -219,13 +219,16 @@ function memoHtml(m, ds) {
 function badge(id, quiet) {
   const t = typeById(id);
   if (!t) return quiet ? '' : '<span class="badge none">-</span>';
-  return `<span class="badge" style="background:${esc(t.color)};color:${textOn(t.color)}">${esc(t.short)}</span>`;
+  return t.plain ? `<span class="badge plain" style="color:${esc(t.color)}">${esc(t.short)}</span>` : `<span class="badge" style="background:${esc(t.color)};color:${textOn(t.color)}">${esc(t.short)}</span>`;
 }
 function render() {
   const r = document.documentElement, st = S.settings;
   r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && (ui.tab === 'rep' || ui.tab === 'memos'))));
   $('#app').innerHTML = ({ cal: viewCal, team: viewTeam, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos })[ui.tab]();
+  const d = $('#dlg');
+  if (ui.sheet && ui.tab === 'cal' && !ui.edit) { modal(dayPanel(curCal()) + '<button style="width:100%;margin-top:10px" data-act="close">닫기</button>'); modalKind = 'sheet'; d.classList.add('sheet'); }
+  else if (modalKind === 'sheet') { ui.sheet = false; closeModal(); }
 }
 function monthNav(extra = '') {
   return `<div class="top">
@@ -245,9 +248,9 @@ function gridDates(y, m) {
   return Array.from({ length: (S.settings.sixWeeks ? 6 : need) * 7 }, (_, i) => addDays(start, i));
 }
 function viewCal() {
-  const cal = curCal(), st = S.settings, tds = ymd(new Date()), isMe = cal.id === 'me';
+  const cal = curCal(), st = S.settings, tds = ymd(new Date()), isMe = cal.id === 'me', dates = gridDates(ui.y, ui.m);
   let cells = '';
-  gridDates(ui.y, ui.m).forEach((d, i) => {
+  dates.forEach((d, i) => {
     const ds = ymd(d), hn = holidayName(d), day = isMe ? (S.days[ds] || {}) : {}, out = d.getMonth() !== ui.m;
     const payday = isMe && st.showPayday && d.getDate() === +st.payday;
     const cls = ['cell', out && 'out', ds === ui.sel && 'sel', ds === tds && 'today', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', hn && 'hol', payday && 'pay'].filter(Boolean).join(' ');
@@ -257,28 +260,24 @@ function viewCal() {
     const ot = st.showOt ? S.otTypes.reduce((a, o) => a + (+(day.ot || {})[o.id] || 0), 0) : 0;
     const changed = st.showChanged && ds in cal.overrides && cal.pattern && (cal.overrides[ds] || null) !== patternShift(cal, ds);
     cells += `<div class="${cls}" data-act="pick" data-id="${ds}">
-      ${st.showWeekNo && i % 7 === 0 ? `<span class="wk">${weekNo(d)}주</span>` : ''}${day.sticker ? `<span class="stk">${esc(day.sticker)}</span>` : ''}
-      <div class="n">${d.getDate()}</div>
-      ${hn ? `<div class="hn">${esc(hn)}</div>` : showL ? `<div class="lun">${l.leap ? '윤' : ''}${l.m}.${l.d}</div>` : ''}
-      ${badge(sid, true)}
+      <div class="hd"><span class="n">${d.getDate()}</span>${st.showWeekNo && i % 7 === 0 ? `<span class="wk">${weekNo(d)}주</span>` : ''}<span class="rt">${hn ? esc(hn) : showL ? (l.leap ? '윤' : '') + l.m + '.' + l.d : ''}</span></div>
+      <div class="bd">${badge(sid, true)}${day.sticker ? `<span class="stk">${esc(day.sticker)}</span>` : ''}${changed ? '<span class="chg"></span>' : ''}</div>
       ${lt || ot ? `<div class="ex">${lt ? esc(lt.name) : ''}${ot ? ' +' + ot + 'h' : ''}</div>` : ''}
-      ${ms.slice(0, 1).map(m => `<div class="mm" style="background:${esc(m.color)}33">${esc(m.text)}</div>`).join('')}${ms.length > 1 ? `<div class="ex">+${ms.length - 1}</div>` : ''}
-      ${changed ? '<span class="chg"></span>' : ''}
+      ${ms.slice(0, 2).map(m => `<div class="mm" style="background:${esc(m.color)};color:${textOn(m.color)}">${esc(m.text)}</div>`).join('')}${ms.length > 2 ? `<div class="ex">+${ms.length - 2}</div>` : ''}
     </div>`;
   });
-  const dow = Array.from({ length: 7 }, (_, i) => `<div class="dow">${DOW[(i + st.weekStart) % 7]}</div>`).join(''), mk = `${ui.y}-${pad(ui.m + 1)}`;
-  return `${monthNav()}
-  <div class="card">
-    <div class="row" style="margin-bottom:8px">${calSelect()}
-      <button class="fit" data-act="tab" data-id="memos" aria-label="메모 모아보기" title="메모 모아보기">📄</button>
-      <button class="fit" data-act="share-open" aria-label="공유" title="공유">🔗</button>
-      <button class="fit" data-act="tab" data-id="rep" aria-label="보고서" title="보고서">📊</button></div>
-    <div class="row" style="margin-bottom:8px"><button class="${ui.edit ? 'on' : ''}" data-act="edit-mode">✏️ 빠른 입력</button><button data-act="cal-edit" data-id="${cal.id}">패턴 · 미루기</button></div>
-    <div class="grid">${dow}</div>
-    <div class="grid" id="grid">${cells}</div>
-    ${st.showMonthMemo && isMe ? `<label>월별 메모</label><textarea data-ch="monthMemo" placeholder="이번 달 메모">${esc(S.monthMemo[mk] || '')}</textarea>` : ''}
-  </div>
-  ${dayPanel(cal)}`;
+  const dow = Array.from({ length: 7 }, (_, i) => { const w = (i + st.weekStart) % 7; return `<div class="dow" style="${w === 0 ? 'color:var(--red)' : w === 6 ? 'color:var(--blue)' : ''}">${DOW[w]}</div>`; }).join(''), mk = `${ui.y}-${pad(ui.m + 1)}`;
+  return `<div class="top caltop">
+    <button class="ghost" data-act="menu-open" aria-label="메뉴">☰</button>
+    <div class="title" data-act="today" title="오늘로 이동">${ui.y}. ${ui.m + 1}${isMe ? '' : ` <span class="sub">${esc(cal.name)}</span>`}</div>
+    <button class="ghost" data-act="month" data-id="-1" aria-label="이전 달">‹</button><button class="ghost" data-act="month" data-id="1" aria-label="다음 달">›</button>
+    <button class="ghost" data-act="tab" data-id="memos" aria-label="메모 모아보기" title="메모 모아보기">📄</button>
+    <button class="ghost" data-act="share-open" aria-label="공유" title="공유">🔗</button>
+    <button class="ghost" data-act="tab" data-id="rep" aria-label="보고서" title="보고서">📊</button></div>
+  <div class="grid">${dow}</div>
+  <div class="grid full" id="grid" style="--rows:${dates.length / 7}">${cells}</div>
+  ${st.showMonthMemo && isMe ? `<input class="mmemo" data-ch="monthMemo" placeholder="월별 메모" aria-label="월별 메모" value="${esc(S.monthMemo[mk] || '')}">` : ''}
+  ${ui.edit ? dayPanel(cal) + '<button class="pri" style="margin:0 10px 10px;width:calc(100% - 20px)" data-act="edit-mode">빠른 입력 끝내기</button>' : ''}`;
 }
 function dayPanel(cal) {
   const d = parse(ui.sel), ds = ui.sel, cur = shiftOf(cal, ds), day = S.days[ds] || {}, isMe = cal.id === 'me';
@@ -429,8 +428,8 @@ function viewSet() {
 }
 
 /* ===== 대화상자 ===== */
-function modal(html) { const d = $('#dlg'); d.innerHTML = html; if (!d.open) d.showModal(); }
-function closeModal() { const d = $('#dlg'); if (d.open) d.close(); d.innerHTML = ''; draft = null; draftKind = ''; }
+function modal(html) { const d = $('#dlg'); modalKind = 'other'; d.classList.remove('sheet'); d.innerHTML = html; if (!d.open) d.showModal(); }
+function closeModal() { const d = $('#dlg'); if (d.open) d.close(); d.innerHTML = ''; draft = null; draftKind = ''; modalKind = ''; }
 const typeChips = (ids, act) => S.types.map(t => `<button class="chip" style="background:${esc(t.color)};color:${textOn(t.color)};opacity:${ids.includes(t.id) ? 1 : .3}" data-act="${act}" data-id="${t.id}">${esc(t.short)}</button>`).join('');
 const dowChips = (dows, act) => `<div class="chips dowpick">${DOW.map((n, i) => `<button class="${dows.includes(i) ? 'on' : ''}" data-act="${act}" data-id="${i}">${n}</button>`).join('')}</div>`;
 const toggle = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); };
@@ -464,6 +463,7 @@ function typeModal() {
   modal(`<h2>${isNew ? '근무 종류 추가' : '근무 종류 편집'}</h2>
     <div class="row"><div><label>이름</label><input id="tName" value="${esc(t.name)}"></div><div class="fit" style="width:80px"><label>약칭</label><input id="tShort" maxlength="3" value="${esc(t.short)}"></div><div class="fit" style="width:70px"><label>색</label><input type="color" id="tColor" value="${esc(t.color)}"></div></div>
     <div class="row" style="margin-top:10px"><label class="chk"><input type="checkbox" id="tOff" ${t.off ? 'checked' : ''}>휴무(근무시간 없음)</label><label class="chk"><input type="checkbox" id="tHidden" ${t.hidden ? 'checked' : ''}>선택 목록에서 감추기</label></div>
+    <label class="chk"><input type="checkbox" id="tPlain" ${t.plain ? 'checked' : ''}>배경 없이 글자만 표시</label>
     <h3>근무 시간</h3>
     <div class="row"><div><label>시작 시각</label><input type="time" id="tStart" value="${esc(t.start)}"></div><div><label>종료 시각</label><input type="time" id="tEnd" value="${esc(t.end)}"></div><div><label>휴게(분)</label><input type="number" id="tBreak" min="0" value="${esc(t.breakMin)}"></div></div>
     <div class="sub">시작과 종료가 같으면 24시간 근무로 계산합니다.</div>
@@ -535,7 +535,8 @@ function captureMonth(cal) {
     g.globalAlpha = out ? 0.3 : 1; g.strokeStyle = '#e4e7ee'; g.strokeRect(x + .5, y + .5, cw, ch);
     g.fillStyle = d.getDay() === 0 || hn ? '#e5484d' : d.getDay() === 6 ? '#2f6fed' : '#1c2230'; font(17, 1); g.fillText(d.getDate(), x + cw / 2, y + 18);
     if (hn) { font(11); g.fillText(hn, x + cw / 2, y + 36, cw - 6); }
-    if (t) {
+    if (t && t.plain) { g.fillStyle = t.color; font(20, 1); g.fillText(t.short, x + cw / 2, y + 67); }
+    else if (t) {
       g.fillStyle = t.color; g.beginPath();
       if (S.settings.shape === 'circle') g.arc(x + cw / 2, y + 66, 20, 0, 7); else g.roundRect(x + cw / 2 - 26, y + 48, 52, 36, 9);
       g.fill(); g.fillStyle = textOn(t.color); font(18, 1); g.fillText(t.short, x + cw / 2, y + 67);
@@ -638,15 +639,23 @@ function goto(d) { ui.sel = ymd(d); ui.y = d.getFullYear(); ui.m = d.getMonth();
 const openDraft = (kind, obj, fn) => { draft = obj; draftKind = kind; fn(); return false; };
 const ACT = {
   noop: () => false,
-  tab: id => { ui.tab = id; },
+  tab: id => { ui.tab = id; ui.sheet = false; if ($('#dlg').open) closeModal(); },
   month: id => { const d = new Date(ui.y, ui.m + +id, 1); ui.y = d.getFullYear(); ui.m = d.getMonth(); },
   today: () => goto(new Date()),
-  pick: id => goto(parse(id)),
+  pick: id => { goto(parse(id)); if (ui.tab === 'cal' && !ui.edit) ui.sheet = true; },
   day: id => goto(addDays(parse(ui.sel), +id)),
-  'goto-day': id => { goto(parse(id)); ui.tab = 'cal'; ui.dayTab = 'memo'; ui.calId = 'me'; },
+  'goto-day': id => { goto(parse(id)); ui.tab = 'cal'; ui.dayTab = 'memo'; ui.calId = 'me'; ui.sheet = true; },
   'day-tab': id => { ui.dayTab = id; },
   'rep-tab': id => { ui.repTab = id; },
-  'edit-mode': () => { ui.edit = !ui.edit; },
+  'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; closeModal(); },
+  'menu-open': () => {
+    modal(`<h2>근무표</h2><div class="list">${S.calendars.map(c => `<div data-act="menu-cal" data-id="${c.id}" style="cursor:pointer"><span class="dot" style="background:${esc(c.color)}"></span><span class="grow">${esc(c.name)}</span>${c.id === ui.calId ? '<b>✓</b>' : ''}</div>`).join('')}</div>
+      <button style="width:100%;margin-top:10px" data-act="cal-edit" data-id="${curCal().id}">패턴 · 미루기 편집</button>
+      <button class="${ui.edit ? 'on' : ''}" style="width:100%;margin-top:8px" data-act="edit-mode">✏️ 하루씩 빠른 입력 ${ui.edit ? '끄기' : '켜기'}</button>
+      <div class="row" style="margin-top:8px"><button data-act="tab" data-id="set">⚙️ 설정</button><button data-act="close">닫기</button></div>`);
+    return false;
+  },
+  'menu-cal': id => { ui.calId = id; closeModal(); },
   'set-shift': id => {
     const cal = curCal();
     if (id === '__auto') delete cal.overrides[ui.sel]; else cal.overrides[ui.sel] = id;
@@ -744,13 +753,13 @@ const ACT = {
     catch (e) { toast('코드가 올바르지 않습니다'); return false; }
   },
   // 근무 종류
-  'type-new': () => openDraft('type', { id: uid(), name: '', short: '', color: '#0ea5e9', start: '09:00', end: '18:00', breakMin: 60, off: false, hidden: false, wage: '', allow: '', daily: '' }, typeModal),
+  'type-new': () => openDraft('type', { id: uid(), name: '', short: '', color: '#0ea5e9', start: '09:00', end: '18:00', breakMin: 60, off: false, plain: false, hidden: false, wage: '', allow: '', daily: '' }, typeModal),
   'type-edit': id => openDraft('type', { ...typeById(id) }, typeModal),
   'type-move': (id, x) => { const i = S.types.findIndex(t => t.id === id), j = i + +x; if (j < 0 || j >= S.types.length) return false; [S.types[i], S.types[j]] = [S.types[j], S.types[i]]; save(); },
   'type-save': () => {
     const name = $('#tName').value.trim();
     if (!name) { toast('이름을 입력하세요'); return false; }
-    Object.assign(draft, { name, short: $('#tShort').value.trim() || name.slice(0, 1), color: $('#tColor').value, off: $('#tOff').checked, hidden: $('#tHidden').checked, start: $('#tStart').value || '00:00', end: $('#tEnd').value || '00:00', breakMin: Math.max(0, +$('#tBreak').value || 0), wage: $('#tWage').value, allow: $('#tAllow').value, daily: $('#tDaily').value });
+    Object.assign(draft, { name, short: $('#tShort').value.trim() || name.slice(0, 1), color: $('#tColor').value, off: $('#tOff').checked, hidden: $('#tHidden').checked, plain: $('#tPlain').checked, start: $('#tStart').value || '00:00', end: $('#tEnd').value || '00:00', breakMin: Math.max(0, +$('#tBreak').value || 0), wage: $('#tWage').value, allow: $('#tAllow').value, daily: $('#tDaily').value });
     const i = S.types.findIndex(t => t.id === draft.id);
     if (i >= 0) S.types[i] = draft; else S.types.push(draft);
     save(); closeModal();
@@ -763,7 +772,7 @@ const ACT = {
   'leave-del': id => { S.leaveTypes = S.leaveTypes.filter(x => x.id !== id); save(); },
   'ot-add': () => { const name = $('#otName').value.trim(); if (!name) return toast('이름을 입력하세요'); S.otTypes.push({ id: uid(), name, rate: Math.max(0, +$('#otRate').value || 1) }); save(); },
   'ot-del': id => { S.otTypes = S.otTypes.filter(x => x.id !== id); save(); },
-  close: () => closeModal(),
+  close: () => { if (modalKind === 'sheet') ui.sheet = false; closeModal(); },
   // 알람
   'alarm-new': () => openDraft('alarm', { id: uid(), time: '06:00', on: true, shiftIds: [], dows: [0, 1, 2, 3, 4, 5, 6], cond: 'and', day: 0, memo: '' }, alarmModal),
   'alarm-edit': id => openDraft('alarm', JSON.parse(JSON.stringify(S.alarms.find(a => a.id === id))), alarmModal),
@@ -835,7 +844,8 @@ document.addEventListener('change', e => {
   if (!el) return;
   if (CH[el.dataset.ch](el) !== false) render();
 });
-$('#dlg').addEventListener('close', () => { draft = null; });
+$('#dlg').addEventListener('cancel', () => { if (modalKind === 'sheet') ui.sheet = false; draft = null; modalKind = ''; });
+$('#dlg').addEventListener('click', e => { if (e.target.id === 'dlg') { ACT.close(); render(); } });
 // 좌우로 밀어 달 이동
 let tx = null;
 document.addEventListener('touchstart', e => { tx = e.target.closest('#grid') ? e.touches[0].clientX : null; }, { passive: true });
