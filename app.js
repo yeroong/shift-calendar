@@ -222,7 +222,8 @@ function memoHtml(m, ds) {
     ${m.todo ? `<input type="checkbox" class="fit" data-ch="todo" data-id="${m.id}" data-x="${ds}" ${done ? 'checked' : ''} aria-label="완료">` : ''}
     <span class="grow" data-act="memo-edit" data-id="${m.id}" style="cursor:pointer"><span class="t">${esc(m.text)}</span>
       <div class="sub">${esc(memoTime(m))}${m.repeat && m.repeat.kind !== 'none' ? ' · 반복' : ''}${m.alarm !== '' && m.alarm != null ? ' · 🔔' : ''} ${m.label ? `<span class="tag">${esc(m.label)}</span>` : ''}
-      ${m.url ? `<a href="${esc(/^https?:\/\//i.test(m.url) ? m.url : 'https://' + m.url)}" target="_blank" rel="noopener" data-act="noop">링크</a>` : ''}</div></span></div>`;
+      ${m.url ? `<a href="${esc(/^https?:\/\//i.test(m.url) ? m.url : 'https://' + m.url)}" target="_blank" rel="noopener" data-act="noop">링크</a>` : ''}</div></span>
+    <button class="fit" data-act="memo-edit" data-id="${m.id}">수정</button></div>`;
 }
 
 /* ===== 화면 ===== */
@@ -652,7 +653,7 @@ const ACT = {
   tab: id => { ui.tab = id; ui.sheet = false; if ($('#dlg').open) closeModal(); },
   month: id => { const d = new Date(ui.y, ui.m + +id, 1); ui.y = d.getFullYear(); ui.m = d.getMonth(); },
   today: () => goto(new Date()),
-  pick: id => { goto(parse(id)); if (ui.tab === 'cal' && !ui.edit) ui.sheet = true; },
+  pick: id => { goto(parse(id)); if (ui.tab === 'cal' && !ui.edit) { ui.sheet = true; if (ui.calId === 'me' && memosOn(id).length) ui.dayTab = 'memo'; } },
   day: id => goto(addDays(parse(ui.sel), +id)),
   'goto-day': id => { goto(parse(id)); ui.tab = 'cal'; ui.dayTab = 'memo'; ui.calId = 'me'; ui.sheet = true; },
   'day-tab': id => { ui.dayTab = id; },
