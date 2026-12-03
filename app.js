@@ -1,0 +1,861 @@
+'use strict';
+/* ===== 공통 도구 ===== */
+const KEY = 'shiftcal.v2';
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const dayDiff = (a, b) => Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 864e5);
+const uid = () => Math.random().toString(36).slice(2, 9);
+const mins = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const won = n => Math.round(n).toLocaleString('ko-KR') + '원';
+const hrs = n => (Math.round(n * 10) / 10).toLocaleString('ko-KR') + '시간';
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+const COLORS = ['#2f6fed', '#e5484d', '#f59e0b', '#10b981', '#8b5cf6', '#db2777', '#64748b'];
+const STICKERS = ['😀', '😴', '🥳', '😷', '🤒', '💪', '🏃', '🍔', '🍺', '☕', '🎂', '🎉', '✈️', '🏖️', '⛳', '🎬', '🏥', '💊', '💰', '🛒', '🚗', '📚', '❤️', '⭐', '☀️', '🌧️', '⛄', '🐶', '🐱', '🏠', '📞', '✅'];
+function textOn(hex) {
+  const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111' : '#fff';
+}
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200);
+}
+function download(name, data, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type }));
+  a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const b64enc = s => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+const b64dec = s => new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0)));
+
+/* ===== 데이터 ===== */
+const PRESETS = [
+  { name: '주야비휴', seq: 'DNBO' }, { name: '주주야야비휴', seq: 'DDNNBO' }, { name: '주주야야휴휴', seq: 'DDNNOO' }, { name: '주주야야비비', seq: 'DDNNBB' },
+  { name: '2근 2휴', seq: 'DDOO' }, { name: '주야비', seq: 'DNB' }, { name: '주야휴', seq: 'DNO' }, { name: '주당비', seq: 'DTB' },
+  { name: '주3 야3 휴3', seq: 'DDDNNNOOO' }, { name: '주4 휴2 야4 휴2', seq: 'DDDDOONNNNOO' },
+  { name: '4조 2교대 (주주휴휴야야휴휴)', seq: 'DDOONNOO' }, { name: '4조 3교대 (주주오오야야휴휴)', seq: 'DDEENNOO' },
+  { name: '3교대 5일씩 (주5휴2 오5휴2 야5휴2)', seq: 'DDDDDOOEEEEEOONNNNNOO' }, { name: '2교대 주 단위 (주5휴2 야5휴2)', seq: 'DDDDDOONNNNNOO' },
+  { name: '2교대 주 6일 (주6휴1 야6휴1)', seq: 'DDDDDDONNNNNNO' },
+  { name: '당비휴', seq: 'TBO' }, { name: '당비비', seq: 'TBB' }, { name: '당비 (격일)', seq: 'TB' }, { name: '주 5일 (월~금)', seq: 'DDDDDOO' },
+].map(p => ({ name: p.name, seq: p.seq.split('') }));
+function defaults() {
+  const T = (id, name, short, color, start, end, breakMin, off) => ({ id, name, short, color, start, end, breakMin, off, hidden: false, wage: '', allow: '', daily: '' });
+  return {
+    types: [
+      T('D', '주간', '주', '#f59e0b', '07:00', '15:00', 60, false), T('E', '오후', '오', '#10b981', '15:00', '23:00', 60, false),
+      T('N', '야간', '야', '#4f46e5', '23:00', '07:00', 60, false), T('T', '당직', '당', '#db2777', '09:00', '09:00', 120, false),
+      T('B', '비번', '비', '#9ca3af', '00:00', '00:00', 0, true), T('O', '휴무', '휴', '#fca5a5', '00:00', '00:00', 0, true),
+    ],
+    calendars: [{ id: 'me', name: '내 근무', color: '#2f6fed', pattern: null, pushes: [], overrides: {} }],
+    days: {},        // 날짜별: { ot:{종류:시간}, leave:근태id, sticker, extra:[{id,name,amount}] }
+    memos: [],       // { id,date,text,color,url,todo,done:{날짜:true},label,allDay,start,end,alarm,repeat:{kind,ids,dows} }
+    monthMemo: {},   // 'YYYY-MM' -> 글
+    alarms: [],      // { id,time,on,shiftIds,dows,cond,day,memo }
+    leaveTypes: [{ id: 'L1', name: '연차', days: 1, paid: true }, { id: 'L2', name: '반차', days: 0.5, paid: true }, { id: 'L3', name: '병가', days: 0, paid: false }],
+    otTypes: [{ id: 'ot1', name: '오버타임 1', rate: 1.5 }, { id: 'ot2', name: '오버타임 2', rate: 2 }],
+    settings: {
+      weekStart: 0, lunar: true, lunarAlways: false, holidays: true, theme: 'auto', firstTab: 'cal', sixWeeks: false, showPayday: true, showMonthMemo: true,
+      showAdjacent: true, showOt: true, showWeekNo: false, showChanged: true, shape: 'square', fontScale: 1,
+      wage: 10320, nightRate: 0.5, holRate: 0.5, allowance: 0, leaveTotal: 15, payday: 25, periodStart: 1, alarms: false,
+    },
+  };
+}
+let S = load();
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (s && Array.isArray(s.types) && Array.isArray(s.calendars)) { const d = defaults(); return { ...d, ...s, settings: { ...d.settings, ...s.settings } }; }
+  } catch (e) { /* 손상된 데이터는 기본값으로 */ }
+  return defaults();
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+
+const today = new Date();
+const ui = { tab: S.settings.firstTab, y: today.getFullYear(), m: today.getMonth(), sel: ymd(today), calId: 'me', edit: false, dayTab: 'shift', repTab: 'work', q: '', label: '' };
+let draft = null, draftKind = '';
+
+const typeById = id => S.types.find(t => t.id === id);
+const curCal = () => S.calendars.find(c => c.id === ui.calId) || S.calendars[0];
+const me = () => S.calendars[0];
+
+/* ===== 근무 계산 ===== */
+function patternShift(cal, ds) {
+  const p = cal.pattern;
+  if (!p || !p.seq.length) return null;
+  const d = parse(ds);
+  let n = dayDiff(parse(p.start), d);
+  if (n < 0) return null;
+  for (const ps of cal.pushes) {
+    const k = dayDiff(parse(ps.date), d);
+    if (k >= 0) { if (k < ps.days) return null; n -= ps.days; }
+  }
+  if (n < 0) return null;
+  return p.seq[(n + (p.startIndex || 0)) % p.seq.length] || null;
+}
+// 우선순위: 날짜별 직접 지정 > 미루기 구간(근무 없음) > 패턴
+const shiftOf = (cal, ds) => ds in cal.overrides ? (cal.overrides[ds] || null) : patternShift(cal, ds);
+// 근무 1회의 실근무 분, 야간(22~06시) 분
+function typeMinutes(t) {
+  if (!t || t.off) return { work: 0, night: 0 };
+  const s = mins(t.start);
+  let dur = (mins(t.end) - s + 1440) % 1440;
+  if (dur === 0) dur = 1440;
+  const e = s + dur;
+  let night = 0;
+  for (const [a, b] of [[-120, 360], [1320, 1800], [2760, 3240]]) night += Math.max(0, Math.min(e, b) - Math.max(s, a));
+  const work = Math.max(0, dur - (t.breakMin || 0));
+  return { work, night: Math.min(night, work) };
+}
+// 하루치 근무시간과 급여
+function dayInfo(cal, ds) {
+  const t = typeById(shiftOf(cal, ds)), day = cal.id === 'me' ? (S.days[ds] || {}) : {}, st = S.settings, W = +st.wage || 0;
+  const lt = S.leaveTypes.find(x => x.id === day.leave);
+  const f = lt ? Math.max(0, 1 - lt.days) : 1, leaveDays = lt ? +lt.days : 0, leaveH = lt && lt.paid ? 8 * lt.days : 0;
+  const m = typeMinutes(t), work = m.work * f / 60, night = m.night * f / 60, w = +(t && t.wage) || W;
+  const hol = work > 0 && holidaysOf(+ds.slice(0, 4))[ds] ? work : 0;
+  let ot = 0, otPay = 0;
+  for (const o of S.otTypes) { const h = +(day.ot || {})[o.id] || 0; ot += h; otPay += h * W * o.rate; }
+  const extra = (day.extra || []).reduce((a, e) => a + (+e.amount || 0), 0);
+  const base = w * work + W * leaveH, nightPay = w * st.nightRate * night, holPay = w * st.holRate * hol;
+  const fixed = t && work > 0 ? (+t.allow || 0) + (+t.daily || 0) : 0;
+  return { t, lt, work, night, hol, ot, leaveDays, leaveH, base, otPay, nightPay, holPay, fixed, extra, total: base + otPay + nightPay + holPay + fixed + extra };
+}
+function stats(cal, dates) {
+  const r = { counts: {}, dates: {}, leaves: {}, work: 0, night: 0, ot: 0, hol: 0, leaveH: 0, leaveDays: 0, days: 0, base: 0, otPay: 0, nightPay: 0, holPay: 0, fixed: 0, extra: 0 };
+  for (const d of dates) {
+    const ds = ymd(d), i = dayInfo(cal, ds);
+    if (i.t) { r.counts[i.t.id] = (r.counts[i.t.id] || 0) + 1; (r.dates[i.t.id] = r.dates[i.t.id] || []).push(d); }
+    if (i.lt) (r.leaves[i.lt.id] = r.leaves[i.lt.id] || []).push(d);
+    if (i.work > 0) r.days++;
+    for (const k of ['work', 'night', 'ot', 'hol', 'leaveH', 'leaveDays', 'base', 'otPay', 'nightPay', 'holPay', 'fixed', 'extra']) r[k] += i[k];
+  }
+  r.allowance = +S.settings.allowance || 0;
+  r.total = r.base + r.otPay + r.nightPay + r.holPay + r.fixed + r.extra + r.allowance;
+  return r;
+}
+const monthDates = (y, m) => Array.from({ length: new Date(y, m + 1, 0).getDate() }, (_, i) => new Date(y, m, i + 1));
+// 합산기간: 시작일이 1이면 이달 1일~말일, 아니면 전달 시작일~이달 (시작일-1)일
+function periodDates(y, m) {
+  const ps = Math.min(28, Math.max(1, +S.settings.periodStart || 1));
+  if (ps === 1) return monthDates(y, m);
+  const out = [];
+  for (let d = new Date(y, m - 1, ps), e = new Date(y, m, ps - 1); d <= e; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+
+/* ===== 음력 · 공휴일 ===== */
+const lunarFmt = new Intl.DateTimeFormat('ko-KR-u-ca-dangi', { month: 'numeric', day: 'numeric' });
+function lunar(d) {
+  const p = lunarFmt.formatToParts(d);
+  const ms = p.find(x => x.type === 'month').value, ds = p.find(x => x.type === 'day').value;
+  return { m: parseInt(ms.replace(/\D/g, ''), 10), d: parseInt(ds, 10), leap: /\D/.test(ms) };
+}
+const holCache = {};
+function holidaysOf(y) {
+  if (holCache[y]) return holCache[y];
+  const map = {};
+  const add = (d, name) => { const k = ymd(d); (map[k] = map[k] || []).push(name); };
+  const fixed = [[1, 1, '신정'], [3, 1, '삼일절'], [5, 5, '어린이날'], [6, 6, '현충일'], [8, 15, '광복절'], [10, 3, '개천절'], [10, 9, '한글날'], [12, 25, '성탄절']];
+  if (y >= 2026) fixed.push([7, 17, '제헌절']);
+  for (const [m, d, n] of fixed) add(new Date(y, m - 1, d), n);
+  const blocks = [];
+  for (let d = new Date(y, 0, 1); d.getFullYear() === y; d = addDays(d, 1)) {
+    const l = lunar(d);
+    if (l.leap) continue;
+    if (l.m === 1 && l.d === 1) blocks.push(['설날', d]);
+    if (l.m === 8 && l.d === 15) blocks.push(['추석', d]);
+    if (l.m === 4 && l.d === 8) add(d, '부처님오신날');
+  }
+  for (const [n, d] of blocks) { add(addDays(d, -1), n + ' 연휴'); add(d, n); add(addDays(d, 1), n + ' 연휴'); }
+  const nextFree = d => { let x = addDays(d, 1); while (x.getDay() === 0 || x.getDay() === 6 || map[ymd(x)]) x = addDays(x, 1); return x; };
+  const subs = [];
+  for (const [, d] of blocks) {
+    const ds = [-1, 0, 1].map(i => addDays(d, i));
+    if (ds.some(x => x.getDay() === 0 || map[ymd(x)].length > 1)) subs.push(ds[2]);
+  }
+  const weekendSub = ['삼일절', '어린이날', '광복절', '개천절', '한글날', '부처님오신날', '성탄절', '제헌절'];
+  for (const k of Object.keys(map).sort()) {
+    if (!map[k].some(n => weekendSub.includes(n))) continue;
+    const d = parse(k);
+    if (d.getDay() === 0 || d.getDay() === 6 || map[k].length > 1) subs.push(d);
+  }
+  subs.sort((a, b) => a - b).forEach(d => add(nextFree(d), '대체공휴일'));
+  return holCache[y] = map;
+}
+const holidayName = d => S.settings.holidays ? (holidaysOf(d.getFullYear())[ymd(d)] || [])[0] : null;
+function weekNo(d) { // ISO 주차
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const n = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - n);
+  return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7);
+}
+
+/* ===== 메모 ===== */
+function memoOn(m, ds) {
+  if (m.date === ds) return true;
+  const r = m.repeat;
+  if (ds < m.date || !r || r.kind === 'none') return false;
+  const d = parse(ds);
+  if (r.kind === 'shift') return (r.ids || []).includes(shiftOf(me(), ds));
+  if (r.kind === 'dow') return (r.dows || []).includes(d.getDay());
+  if (r.kind === 'date') return d.getDate() === parse(m.date).getDate();
+  return false;
+}
+const memosOn = ds => S.memos.filter(m => memoOn(m, ds)).sort((a, b) => (a.allDay ? '' : a.start).localeCompare(b.allDay ? '' : b.start));
+const memoTime = m => m.allDay ? '종일' : m.start + (m.end ? '~' + m.end : '');
+function memoHtml(m, ds) {
+  const done = m.todo && m.done && m.done[ds];
+  return `<div class="memo ${done ? 'done' : ''}" style="border-left-color:${esc(m.color)}">
+    ${m.todo ? `<input type="checkbox" class="fit" data-ch="todo" data-id="${m.id}" data-x="${ds}" ${done ? 'checked' : ''} aria-label="완료">` : ''}
+    <span class="grow" data-act="memo-edit" data-id="${m.id}" style="cursor:pointer"><span class="t">${esc(m.text)}</span>
+      <div class="sub">${esc(memoTime(m))}${m.repeat && m.repeat.kind !== 'none' ? ' · 반복' : ''}${m.alarm !== '' && m.alarm != null ? ' · 🔔' : ''} ${m.label ? `<span class="tag">${esc(m.label)}</span>` : ''}
+      ${m.url ? `<a href="${esc(/^https?:\/\//i.test(m.url) ? m.url : 'https://' + m.url)}" target="_blank" rel="noopener" data-act="noop">링크</a>` : ''}</div></span></div>`;
+}
+
+/* ===== 화면 ===== */
+function badge(id, quiet) {
+  const t = typeById(id);
+  if (!t) return quiet ? '' : '<span class="badge none">-</span>';
+  return `<span class="badge" style="background:${esc(t.color)};color:${textOn(t.color)}">${esc(t.short)}</span>`;
+}
+function render() {
+  const r = document.documentElement, st = S.settings;
+  r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15);
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && (ui.tab === 'rep' || ui.tab === 'memos'))));
+  $('#app').innerHTML = ({ cal: viewCal, team: viewTeam, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos })[ui.tab]();
+}
+function monthNav(extra = '') {
+  return `<div class="top">
+    <button class="ghost" data-act="month" data-id="-1" aria-label="이전 달">◀</button>
+    <div class="title">${ui.y}년 ${ui.m + 1}월</div>
+    <button class="ghost" data-act="month" data-id="1" aria-label="다음 달">▶</button>
+    <button class="fit" data-act="today">오늘</button>${extra}
+  </div>`;
+}
+const backBar = title => `<div class="top"><button class="ghost" data-act="tab" data-id="cal" aria-label="뒤로">←</button><div class="title">${title}</div><span style="width:34px"></span></div>`;
+function calSelect() {
+  return `<select data-ch="calId" aria-label="근무표 선택">${S.calendars.map(c => `<option value="${c.id}" ${c.id === ui.calId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+}
+function gridDates(y, m) {
+  const ws = S.settings.weekStart, first = new Date(y, m, 1), start = addDays(first, -((first.getDay() - ws + 7) % 7));
+  const need = Math.ceil((dayDiff(start, new Date(y, m + 1, 0)) + 1) / 7);
+  return Array.from({ length: (S.settings.sixWeeks ? 6 : need) * 7 }, (_, i) => addDays(start, i));
+}
+function viewCal() {
+  const cal = curCal(), st = S.settings, tds = ymd(new Date()), isMe = cal.id === 'me';
+  let cells = '';
+  gridDates(ui.y, ui.m).forEach((d, i) => {
+    const ds = ymd(d), hn = holidayName(d), day = isMe ? (S.days[ds] || {}) : {}, out = d.getMonth() !== ui.m;
+    const payday = isMe && st.showPayday && d.getDate() === +st.payday;
+    const cls = ['cell', out && 'out', ds === ui.sel && 'sel', ds === tds && 'today', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', hn && 'hol', payday && 'pay'].filter(Boolean).join(' ');
+    const l = st.lunar ? lunar(d) : null, showL = l && (st.lunarAlways || l.d === 1 || l.d === 15);
+    const sid = out && !st.showAdjacent ? null : shiftOf(cal, ds);
+    const ms = isMe ? memosOn(ds) : [], lt = S.leaveTypes.find(x => x.id === day.leave);
+    const ot = st.showOt ? S.otTypes.reduce((a, o) => a + (+(day.ot || {})[o.id] || 0), 0) : 0;
+    const changed = st.showChanged && ds in cal.overrides && cal.pattern && (cal.overrides[ds] || null) !== patternShift(cal, ds);
+    cells += `<div class="${cls}" data-act="pick" data-id="${ds}">
+      ${st.showWeekNo && i % 7 === 0 ? `<span class="wk">${weekNo(d)}주</span>` : ''}${day.sticker ? `<span class="stk">${esc(day.sticker)}</span>` : ''}
+      <div class="n">${d.getDate()}</div>
+      ${hn ? `<div class="hn">${esc(hn)}</div>` : showL ? `<div class="lun">${l.leap ? '윤' : ''}${l.m}.${l.d}</div>` : ''}
+      ${badge(sid, true)}
+      ${lt || ot ? `<div class="ex">${lt ? esc(lt.name) : ''}${ot ? ' +' + ot + 'h' : ''}</div>` : ''}
+      ${ms.slice(0, 1).map(m => `<div class="mm" style="background:${esc(m.color)}33">${esc(m.text)}</div>`).join('')}${ms.length > 1 ? `<div class="ex">+${ms.length - 1}</div>` : ''}
+      ${changed ? '<span class="chg"></span>' : ''}
+    </div>`;
+  });
+  const dow = Array.from({ length: 7 }, (_, i) => `<div class="dow">${DOW[(i + st.weekStart) % 7]}</div>`).join(''), mk = `${ui.y}-${pad(ui.m + 1)}`;
+  return `${monthNav()}
+  <div class="card">
+    <div class="row" style="margin-bottom:8px">${calSelect()}
+      <button class="fit" data-act="tab" data-id="memos" aria-label="메모 모아보기" title="메모 모아보기">📄</button>
+      <button class="fit" data-act="share-open" aria-label="공유" title="공유">🔗</button>
+      <button class="fit" data-act="tab" data-id="rep" aria-label="보고서" title="보고서">📊</button></div>
+    <div class="row" style="margin-bottom:8px"><button class="${ui.edit ? 'on' : ''}" data-act="edit-mode">✏️ 빠른 입력</button><button data-act="cal-edit" data-id="${cal.id}">패턴 · 미루기</button></div>
+    <div class="grid">${dow}</div>
+    <div class="grid" id="grid">${cells}</div>
+    ${st.showMonthMemo && isMe ? `<label>월별 메모</label><textarea data-ch="monthMemo" placeholder="이번 달 메모">${esc(S.monthMemo[mk] || '')}</textarea>` : ''}
+  </div>
+  ${dayPanel(cal)}`;
+}
+function dayPanel(cal) {
+  const d = parse(ui.sel), ds = ui.sel, cur = shiftOf(cal, ds), day = S.days[ds] || {}, isMe = cal.id === 'me';
+  const l = lunar(d), hn = holidayName(d), isOv = ds in cal.overrides, info = dayInfo(cal, ds), t = info.t;
+  let h = `<div class="card">
+    <div class="row"><button class="ghost fit" data-act="day" data-id="-1" aria-label="이전 날">‹</button>
+      <h2 style="margin:0">${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW[d.getDay()]}) ${badge(cur)} ${day.sticker && isMe ? esc(day.sticker) : ''}</h2>
+      ${isMe ? '<button class="fit" data-act="sticker-open" aria-label="스티커">🙂</button>' : ''}
+      <button class="ghost fit" data-act="day" data-id="1" aria-label="다음 날">›</button></div>
+    <div class="sub">음력 ${l.leap ? '윤' : ''}${l.m}월 ${l.d}일${hn ? ' · ' + esc(hn) : ''}${t && !t.off ? ` · 🕒 ${t.start}~${t.end}` : ''}${isMe ? ' · 💰 ' + won(info.total) : ''}${isOv ? ' · 직접 지정' : ''}</div>`;
+  if (ui.edit || !isMe) ui.dayTab = 'shift';
+  if (isMe && !ui.edit) h += `<div class="subtabs">${[['memo', '메모'], ['shift', '근무'], ['pay', '급여']].map(([k, n]) => `<button class="${ui.dayTab === k ? 'on' : ''}" data-act="day-tab" data-id="${k}">${n}</button>`).join('')}</div>`;
+  if (ui.dayTab === 'shift') {
+    h += `<h3>${ui.edit ? '빠른 입력: 근무를 누르면 다음 날로 넘어갑니다' : '근무 선택'}</h3><div class="chips">`
+      + S.types.filter(x => !x.hidden || x.id === cur).map(x => `<button class="chip ${x.id === cur ? 'cur' : ''}" style="background:${esc(x.color)};color:${textOn(x.color)}" data-act="set-shift" data-id="${x.id}">${esc(x.name)}</button>`).join('')
+      + `<button class="chip plain" data-act="set-shift" data-id="">없음</button>${isOv ? '<button class="chip plain" data-act="set-shift" data-id="__auto">패턴으로</button>' : ''}
+      ${cal.pattern && !ui.edit ? '<button class="chip plain" data-act="push-day" title="이 날부터 패턴을 하루 미룹니다">» 미루기</button>' : ''}</div>`;
+    if (isMe && !ui.edit) h += `<h3>근태</h3><div class="chips">${S.leaveTypes.map(x => `<button class="chip plain ${day.leave === x.id ? 'on' : ''}" data-act="set-leave" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div>`;
+  } else if (ui.dayTab === 'memo') {
+    h += `<div class="list">${memosOn(ds).map(m => memoHtml(m, ds)).join('') || '<div class="sub">메모가 없습니다</div>'}</div><button class="pri" style="width:100%;margin-top:8px" data-act="memo-new">+ 새 메모</button>`;
+  } else {
+    h += `<h3>오버타임 (시간)</h3>${S.otTypes.map(o => `<div class="row" style="margin-bottom:6px"><span>${esc(o.name)} <span class="sub">×${o.rate}</span></span><input type="number" min="0" step="0.5" class="fit" style="width:100px" data-ch="ot" data-id="${o.id}" value="${esc((day.ot || {})[o.id] || '')}" placeholder="0" aria-label="${esc(o.name)} 시간"></div>`).join('')}
+      <h3>추가 급여</h3><div class="list">${(day.extra || []).map(e => `<div><span class="grow">${esc(e.name)}</span><b>${won(e.amount)}</b><button class="ghost danger" data-act="extra-del" data-id="${e.id}" aria-label="삭제">✕</button></div>`).join('')}</div>
+      <div class="row"><input id="exName" placeholder="항목 (예: 교통비)"><input id="exAmt" type="number" class="fit" style="width:110px" placeholder="금액" aria-label="금액"><button class="fit pri" data-act="extra-add">추가</button></div>
+      <table style="margin-top:10px"><tr><td class="l">기본 (${hrs(info.work)})</td><td class="r">${won(info.base)}</td></tr><tr><td class="l">야간·휴일 가산</td><td class="r">${won(info.nightPay + info.holPay)}</td></tr>
+      <tr><td class="l">오버타임 (${hrs(info.ot)})</td><td class="r">${won(info.otPay)}</td></tr><tr><td class="l">수당·일당·추가</td><td class="r">${won(info.fixed + info.extra)}</td></tr><tr><th class="l">이 날 합계</th><th class="r">${won(info.total)}</th></tr></table>`;
+  }
+  return h + '</div>';
+}
+function viewTeam() {
+  const tds = ymd(new Date()), weeks = [], all = gridDates(ui.y, ui.m);
+  for (let i = 0; i < all.length; i += 7) weeks.push(all.slice(i, i + 7));
+  const blocks = weeks.map(w => `<div class="wkblk"><table><tr><th class="l" style="width:72px"></th>${w.map(d => { const hn = holidayName(d); return `<th style="${d.getDay() === 0 || hn ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''};${ymd(d) === tds ? 'background:var(--sel)' : ''};${d.getMonth() !== ui.m ? 'opacity:.4' : ''}">${d.getDate()}</th>`; }).join('')}</tr>
+    ${S.calendars.map(c => `<tr><td class="l" style="font-size:12px;white-space:nowrap;overflow:hidden;max-width:72px"><span class="dot" style="background:${esc(c.color)}"></span> ${esc(c.name)}</td>${w.map(d => `<td style="${ymd(d) === tds ? 'background:var(--sel)' : ''};${d.getMonth() !== ui.m ? 'opacity:.4' : ''}">${badge(shiftOf(c, ymd(d)), true)}</td>`).join('')}</tr>`).join('')}</table></div>`).join('');
+  return `${monthNav()}
+  <div class="card"><h2>한눈에 비교</h2>${blocks}</div>
+  <div class="card"><h2>근무표 · 근무조</h2>
+    <div class="list">${S.calendars.map(c => `<div><span class="dot" style="background:${esc(c.color)}"></span><span class="grow">${esc(c.name)}<div class="sub">${c.pattern ? '패턴 ' + c.pattern.seq.length + '일 주기' : '패턴 없음'}</div></span>
+      <button class="fit" data-act="cal-share" data-id="${c.id}">공유</button><button class="fit" data-act="cal-edit" data-id="${c.id}">편집</button></div>`).join('')}</div>
+    <div class="row" style="margin-top:10px"><button class="pri" data-act="cal-new">+ 근무표 추가</button><button data-act="teams-open">다른 조 자동 생성</button></div>
+    <button style="width:100%;margin-top:8px" data-act="import-open">공유 코드로 가져오기</button>
+    <div class="sub" style="margin-top:6px">실시간 그룹·채팅은 서버가 필요해 제공하지 않습니다. 공유 코드/링크로 서로의 근무표를 주고받을 수 있습니다.</div></div>`;
+}
+function viewNow() {
+  const cal = me(), d = parse(ui.sel), ds = ui.sel, info = dayInfo(cal, ds), t = info.t, ws = S.settings.weekStart;
+  const s0 = addDays(d, -((d.getDay() - ws + 7) % 7)), tds = ymd(new Date());
+  const strip = Array.from({ length: 7 }, (_, i) => addDays(s0, i)).map(x => `<div class="${ymd(x) === ds ? 'sel' : ''}" data-act="pick" data-id="${ymd(x)}"><div style="${x.getDay() === 0 || holidayName(x) ? 'color:var(--red)' : x.getDay() === 6 ? 'color:var(--blue)' : ''};${ymd(x) === tds ? 'font-weight:800' : ''}">${x.getDate()}</div>${badge(shiftOf(cal, ymd(x)))}</div>`).join('');
+  const next = [1, 2, 3].map(i => addDays(d, i)).map(x => `${x.getMonth() + 1}/${x.getDate()} ${badge(shiftOf(cal, ymd(x)))}`).join(' &nbsp; ');
+  return `<div class="card"><div class="strip">${strip}</div></div>
+  <div class="card center"><div class="row"><button class="ghost fit" data-act="day" data-id="-1" aria-label="이전 날">‹</button>
+    <div>${badge(shiftOf(cal, ds))}<div class="big">${pad(d.getMonth() + 1)}.${pad(d.getDate())} (${DOW[d.getDay()]})</div><div class="sub">${esc(cal.name)}${t ? ' · ' + esc(t.name) : ''}${holidayName(d) ? ' · ' + esc(holidayName(d)) : ''}${(S.days[ds] || {}).sticker ? ' ' + esc(S.days[ds].sticker) : ''}</div></div>
+    <button class="ghost fit" data-act="day" data-id="1" aria-label="다음 날">›</button></div>
+    <div class="list" style="text-align:left;margin-top:10px">
+      <div><span class="grow">🕒 근무 시간</span><b>${t && !t.off ? `${t.start}~${t.end} (${hrs(info.work)})` : '근무 정보가 없어요'}</b></div>
+      <div><span class="grow">💰 예상 급여</span><b>${won(info.total)}</b></div>
+      <div><span class="grow">근태</span><b>${info.lt ? esc(info.lt.name) : '-'}</b></div>
+      <div><span class="grow">다음 3일</span><span>${next}</span></div></div></div>
+  <div class="card"><h2>메모</h2><div class="list">${memosOn(ds).map(m => memoHtml(m, ds)).join('') || '<div class="sub">메모가 없습니다</div>'}</div>
+    <button class="pri" style="width:100%;margin-top:8px" data-act="memo-new">+ 새 메모</button></div>`;
+}
+function alarmDesc(a) {
+  const sh = a.shiftIds.map(id => (typeById(id) || {}).short).filter(Boolean).join('·'), dw = a.dows.length === 7 ? '매일' : a.dows.slice().sort().map(i => DOW[i]).join('');
+  return `${sh ? sh + ' 근무' : '근무 무관'} ${sh ? (a.cond === 'or' ? '또는' : '이면서') : '·'} ${dw} · ${{ 0: '당일', '-1': '전날', 1: '다음날' }[a.day]}`;
+}
+function viewAlarm() {
+  return `<div class="top"><div class="title" style="text-align:left;padding-left:6px">알람</div><button class="pri fit" data-act="alarm-new">+ 알람</button></div>
+  <div class="card"><label class="chk"><input type="checkbox" data-ch="set" data-k="alarms" ${S.settings.alarms ? 'checked' : ''}>알람 사용</label>
+    <div class="sub">이 앱이 열려 있을 때 알림이 옵니다. 완전히 닫혀 있으면 울리지 않습니다.</div>
+    <button style="margin-top:8px" data-act="alarm-test">테스트 알림 보내기</button></div>
+  <div class="card"><div class="list">${S.alarms.map(a => `<div><input type="checkbox" class="fit" data-ch="alarm-on" data-id="${a.id}" ${a.on ? 'checked' : ''} aria-label="알람 켜기">
+    <span class="grow" data-act="alarm-edit" data-id="${a.id}" style="cursor:pointer"><b style="font-size:20px">${esc(a.time)}</b> ${esc(a.memo || '')}<div class="sub">${esc(alarmDesc(a))}</div></span></div>`).join('') || '<div class="sub">근무별 알람을 추가해 보세요. 예: 주간 근무 날 05:30, 야간 근무 전날 21:00</div>'}</div></div>`;
+}
+function viewRep() {
+  const cal = curCal(), dates = periodDates(ui.y, ui.m), r = stats(cal, dates), ws = S.settings.weekStart, f = d => `${d.getMonth() + 1}/${d.getDate()}`;
+  const dl = arr => arr.map(d => `<span style="${d.getDay() === 0 || holidayName(d) ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''}">${d.getDate()}(${DOW[d.getDay()]})</span>`).join(', ');
+  let body = '';
+  if (ui.repTab === 'work') {
+    let weeks = '', n = 0;
+    for (let s = addDays(dates[0], -((dates[0].getDay() - ws + 7) % 7)); s <= dates[dates.length - 1]; s = addDays(s, 7)) {
+      const wk = Array.from({ length: 7 }, (_, i) => addDays(s, i)), w = stats(cal, wk), tot = w.work + w.ot;
+      weeks += `<tr><td class="l">${++n}주차 <span class="sub">${f(s)}~${f(wk[6])}</span></td><td>${w.days}일</td><td class="r ${tot > 52 ? 'over' : ''}">${hrs(tot)}${tot > 52 ? ' ⚠' : ''}</td></tr>`;
+    }
+    body = `<div class="card"><div class="kpi"><div><span class="sub">근무일</span><b>${r.days}일</b></div><div><span class="sub">총 근무시간</span><b>${hrs(r.work + r.ot)}</b></div>
+      <div><span class="sub">야간(22~06시)</span><b>${hrs(r.night)}</b></div><div><span class="sub">공휴일 근무</span><b>${hrs(r.hol)}</b></div></div></div>
+      <div class="card"><h2>주간 근무시간</h2><table>${weeks}</table><div class="sub" style="margin-top:6px">주 52시간을 넘으면 빨간색으로 표시됩니다.</div></div>
+      <div class="card"><h2>근무일</h2>${S.types.filter(t => r.counts[t.id]).map(t => `<div style="margin-bottom:10px">${badge(t.id)} <b>${r.counts[t.id]}일</b><div class="sub" style="font-size:13px">${dl(r.dates[t.id])}</div></div>`).join('') || '<div class="sub">근무가 없습니다</div>'}</div>`;
+  } else if (ui.repTab === 'pay') {
+    body = `<div class="card"><h2>예상 급여 (세전)</h2><table>
+      <tr><td class="l">근무 시급 (${hrs(r.work + r.leaveH)})</td><td class="r">${won(r.base)}</td></tr>
+      <tr><td class="l">오버타임 (${hrs(r.ot)})</td><td class="r">${won(r.otPay)}</td></tr>
+      <tr><td class="l">야간가산 (+${S.settings.nightRate}, ${hrs(r.night)})</td><td class="r">${won(r.nightPay)}</td></tr>
+      <tr><td class="l">휴일가산 (+${S.settings.holRate}, ${hrs(r.hol)})</td><td class="r">${won(r.holPay)}</td></tr>
+      <tr><td class="l">근무별 수당·일당</td><td class="r">${won(r.fixed)}</td></tr>
+      <tr><td class="l">날짜별 추가 급여</td><td class="r">${won(r.extra)}</td></tr>
+      <tr><td class="l">월 고정수당</td><td class="r">${won(r.allowance)}</td></tr>
+      <tr><th class="l">합계</th><th class="r">${won(r.total)}</th></tr></table>
+      <div class="sub" style="margin-top:6px">급여일 매월 ${S.settings.payday}일 · 시급과 가산율은 설정에서 바꿉니다. 실제 급여와 다를 수 있습니다.</div></div>`;
+  } else {
+    const yearUsed = Object.entries(S.days).filter(([k, v]) => k.startsWith(ui.y + '-') && v.leave).reduce((a, [, v]) => a + (+(S.leaveTypes.find(x => x.id === v.leave) || {}).days || 0), 0);
+    body = cal.id !== 'me' ? '<div class="card sub">근태는 내 근무에서만 기록합니다.</div>' : `<div class="card"><h2>${ui.y}년 연차</h2><div class="kpi"><div><span class="sub">총 연차</span><b>${S.settings.leaveTotal}일</b></div><div><span class="sub">사용</span><b>${yearUsed}일</b></div><div><span class="sub">잔여</span><b>${S.settings.leaveTotal - yearUsed}일</b></div><div><span class="sub">이번 기간 사용</span><b>${r.leaveDays}일</b></div></div></div>
+      <div class="card"><h2>근태 내역</h2>${S.leaveTypes.filter(x => r.leaves[x.id]).map(x => `<div style="margin-bottom:10px"><b>${esc(x.name)}</b> ${r.leaves[x.id].length}회<div class="sub" style="font-size:13px">${dl(r.leaves[x.id])}</div></div>`).join('') || '<div class="sub">이번 기간에 기록된 근태가 없습니다</div>'}</div>`;
+  }
+  return `${backBar('보고서')}${monthNav()}
+  <div class="card"><div class="row">${calSelect()}<span class="sub fit">${f(dates[0])} ~ ${f(dates[dates.length - 1])}</span></div>
+    <div class="subtabs" style="margin-bottom:0">${[['work', '이달 근무'], ['pay', '예상 급여'], ['leave', '근태']].map(([k, n]) => `<button class="${ui.repTab === k ? 'on' : ''}" data-act="rep-tab" data-id="${k}">${n}</button>`).join('')}</div></div>${body}`;
+}
+function viewMemos() {
+  const labels = [...new Set(S.memos.map(m => m.label).filter(Boolean))], q = ui.q.trim().toLowerCase();
+  const rows = monthDates(ui.y, ui.m).map(d => {
+    const ds = ymd(d), ms = memosOn(ds).filter(m => (!ui.label || m.label === ui.label) && (!q || m.text.toLowerCase().includes(q)));
+    if (!ms.length) return '';
+    return `<div style="align-items:flex-start"><span class="fit" style="width:74px;cursor:pointer" data-act="goto-day" data-id="${ds}"><b>${d.getDate()} ${DOW[d.getDay()]}</b> ${badge(shiftOf(me(), ds), true)}</span><span class="grow list">${ms.map(m => memoHtml(m, ds)).join('')}</span></div>`;
+  }).join('');
+  return `${backBar('메모')}${monthNav()}
+  <div class="card"><div class="row"><input data-ch="q" value="${esc(ui.q)}" placeholder="메모 검색"><select data-ch="label" class="fit" style="width:120px" aria-label="라벨"><option value="">모든 라벨</option>${labels.map(l => `<option ${l === ui.label ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+    <div class="list" style="margin-top:8px">${rows || '<div class="sub">이 달에 해당하는 메모가 없습니다</div>'}</div></div>`;
+}
+function viewSet() {
+  const s = S.settings;
+  const num = (k, label, step) => `<div><label>${label}</label><input type="number" step="${step}" min="0" data-ch="set" data-k="${k}" value="${esc(s[k])}"></div>`;
+  const chk = (k, label) => `<label class="chk"><input type="checkbox" data-ch="set" data-k="${k}" ${s[k] ? 'checked' : ''}>${label}</label>`;
+  const sel = (k, label, opts) => `<div><label>${label}</label><select data-ch="set" data-k="${k}">${opts.map(([v, n]) => `<option value="${v}" ${String(s[k]) === String(v) ? 'selected' : ''}>${n}</option>`).join('')}</select></div>`;
+  return `<div class="card"><h2>근무 종류</h2>
+    <div class="list">${S.types.map((t, i) => `<div style="${t.hidden ? 'opacity:.45' : ''}">${badge(t.id)}<span class="grow">${esc(t.name)}<div class="sub">${t.off ? '휴무' : `${t.start}~${t.end} · 휴게 ${t.breakMin}분`}${t.wage ? ' · 시급 ' + won(t.wage) : ''}${t.hidden ? ' · 감춤' : ''}</div></span>
+      <button class="ghost fit" data-act="type-move" data-id="${t.id}" data-x="-1" aria-label="위로" ${i ? '' : 'disabled'}>↑</button><button class="ghost fit" data-act="type-move" data-id="${t.id}" data-x="1" aria-label="아래로" ${i < S.types.length - 1 ? '' : 'disabled'}>↓</button>
+      <button class="fit" data-act="type-edit" data-id="${t.id}">편집</button></div>`).join('')}</div>
+    <button class="pri" style="margin-top:10px;width:100%" data-act="type-new">+ 근무 종류 추가</button></div>
+  <div class="card"><h2>근태 종류</h2><div class="list">${S.leaveTypes.map(x => `<div><span class="grow">${esc(x.name)}<div class="sub">연차 ${x.days}일 차감 · ${x.paid ? '유급' : '무급'}</div></span><button class="ghost danger fit" data-act="leave-del" data-id="${x.id}" aria-label="삭제">✕</button></div>`).join('')}</div>
+    <div class="row"><input id="lvName" placeholder="이름 (예: 교육)"><input id="lvDays" type="number" step="0.5" min="0" value="0" class="fit" style="width:70px" aria-label="차감 일수"><label class="chk fit"><input type="checkbox" id="lvPaid">유급</label><button class="fit pri" data-act="leave-add">추가</button></div></div>
+  <div class="card"><h2>오버타임 종류</h2><div class="list">${S.otTypes.map(x => `<div><span class="grow">${esc(x.name)}<div class="sub">시급 × ${x.rate}</div></span><button class="ghost danger fit" data-act="ot-del" data-id="${x.id}" aria-label="삭제">✕</button></div>`).join('')}</div>
+    <div class="row"><input id="otName" placeholder="이름 (예: 휴일 연장)"><input id="otRate" type="number" step="0.1" min="0" value="1.5" class="fit" style="width:80px" aria-label="배율"><button class="fit pri" data-act="ot-add">추가</button></div></div>
+  <div class="card"><h2>화면</h2>
+    <div class="row">${sel('firstTab', '첫 화면', [['cal', '달력'], ['team', '함께보기'], ['now', '오늘'], ['alarm', '알람']])}${sel('theme', '화면 모드', [['auto', '기기 설정'], ['light', '라이트'], ['dark', '다크']])}</div>
+    <div class="row">${sel('shape', '근무 배지 모양', [['square', '네모'], ['circle', '원']])}${sel('fontScale', '근무 글자 크기', [[1, '1'], [2, '2'], [3, '3']])}</div></div>
+  <div class="card"><h2>달력</h2>
+    <div class="row">${sel('weekStart', '시작 요일', [[0, '일요일'], [1, '월요일']])}${sel('lunarAlways', '음력 표시 주기', [['', '보통 (1·15일)'], ['1', '항상']])}</div>
+    ${chk('sixWeeks', '달력 6주 고정')}${chk('showPayday', '급여일 표시')}${chk('showMonthMemo', '월별 메모')}${chk('showAdjacent', '이전 / 다음달 근무')}${chk('showOt', '오버타임 표시')}${chk('showWeekNo', '주차 표시')}${chk('lunar', '음력 표시')}${chk('holidays', '공휴일 표시')}${chk('showChanged', '변경 근무 강조')}</div>
+  <div class="card"><h2>급여 · 연차</h2>
+    <div class="row">${num('wage', '기본 시급(원)', 10)}${num('allowance', '월 고정수당(원)', 1000)}</div>
+    <div class="row">${num('nightRate', '야간 가산', 0.1)}${num('holRate', '휴일 가산', 0.1)}${num('leaveTotal', '연간 연차(일)', 0.5)}</div>
+    <div class="row">${num('payday', '급여일(일)', 1)}${num('periodStart', '합산 시작일(1=이달 1일~말일)', 1)}</div></div>
+  <div class="card"><h2>외부 캘린더</h2>
+    <div class="sub">현재 달부터 1년치 근무와 메모를 .ics 파일로 내보내 구글/애플/삼성 캘린더에 넣거나, .ics 일정을 메모로 가져옵니다.</div>
+    <div class="row" style="margin-top:8px"><button data-act="ics-export">.ics 내보내기</button><button data-act="ics-import">.ics 가져오기</button></div></div>
+  <div class="card"><h2>백업 · 복원</h2>
+    <div class="row"><button data-act="backup">백업 파일 저장</button><button data-act="restore">백업에서 복원</button></div>
+    <button class="danger" style="margin-top:10px;width:100%" data-act="reset">앱 초기화</button></div>`;
+}
+
+/* ===== 대화상자 ===== */
+function modal(html) { const d = $('#dlg'); d.innerHTML = html; if (!d.open) d.showModal(); }
+function closeModal() { const d = $('#dlg'); if (d.open) d.close(); d.innerHTML = ''; draft = null; draftKind = ''; }
+const typeChips = (ids, act) => S.types.map(t => `<button class="chip" style="background:${esc(t.color)};color:${textOn(t.color)};opacity:${ids.includes(t.id) ? 1 : .3}" data-act="${act}" data-id="${t.id}">${esc(t.short)}</button>`).join('');
+const dowChips = (dows, act) => `<div class="chips dowpick">${DOW.map((n, i) => `<button class="${dows.includes(i) ? 'on' : ''}" data-act="${act}" data-id="${i}">${n}</button>`).join('')}</div>`;
+const toggle = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); };
+function calModal() {
+  const c = draft, p = c.pattern || { seq: [], start: ui.sel, startIndex: 0 };
+  const isNew = !S.calendars.some(x => x.id === c.id);
+  modal(`<h2>${isNew ? '근무표 추가' : '근무표 편집'}</h2>
+    <div class="row"><div><label>이름</label><input id="cName" value="${esc(c.name)}"></div><div class="fit" style="width:70px"><label>색</label><input type="color" id="cColor" value="${esc(c.color)}"></div></div>
+    <h3>반복 패턴</h3>
+    <select data-ch="preset"><option value="">기본 패턴에서 고르기…</option>${PRESETS.map((x, i) => `<option value="${i}">${esc(x.name)}</option>`).join('')}</select>
+    <label>패턴 순서 (${p.seq.length}일 주기) — 아래 근무를 눌러 순서대로 추가</label>
+    <div class="seq">${p.seq.map(id => badge(id)).join('') || '<span class="sub">패턴 없음 (하루씩 직접 입력)</span>'}</div>
+    <div class="chips" style="margin-top:6px">${S.types.filter(t => !t.hidden).map(t => `<button class="chip" style="background:${esc(t.color)};color:${textOn(t.color)}" data-act="seq-add" data-id="${t.id}">${esc(t.short)}</button>`).join('')}
+      <button class="chip plain" data-act="seq-pop">⌫</button><button class="chip plain" data-act="seq-clear">비우기</button></div>
+    <div class="row"><div><label>패턴 시작일</label><input type="date" id="pStart" value="${esc(p.start)}"></div>
+      <div><label>시작일의 순번</label><select id="pIdx">${(p.seq.length ? p.seq : [null]).map((id, i) => `<option value="${i}" ${i === (p.startIndex || 0) ? 'selected' : ''}>${i + 1}번째${id ? ' (' + esc((typeById(id) || {}).short || '-') + ')' : ''}</option>`).join('')}</select></div></div>
+    <h3>근무 미루기</h3>
+    <div class="list">${c.pushes.map((x, i) => `<div><span class="grow">${esc(x.date)}부터 ${x.days}일 미룸</span><button class="ghost danger" data-act="push-del" data-id="${i}">✕</button></div>`).join('') || '<div class="sub">미룬 근무가 없습니다</div>'}</div>
+    <div class="row"><input type="date" id="psDate" value="${esc(ui.sel)}" aria-label="미루기 시작일"><input type="number" id="psDays" min="1" value="1" class="fit" style="width:70px" aria-label="미룰 일수"><button class="fit" data-act="push-add">미루기 추가</button></div>
+    <div class="row" style="margin-top:16px">${!isNew && c.id !== 'me' ? '<button class="danger fit" data-act="cal-del">삭제</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="cal-save">저장</button></div>`);
+}
+function syncCal() {
+  const c = draft;
+  c.name = $('#cName').value.trim() || '근무표'; c.color = $('#cColor').value;
+  c.pattern = c.pattern || { seq: [], start: ui.sel, startIndex: 0 };
+  c.pattern.start = $('#pStart').value || ui.sel;
+  c.pattern.startIndex = Math.min(+$('#pIdx').value || 0, Math.max(0, c.pattern.seq.length - 1));
+}
+function typeModal() {
+  const t = draft, isNew = !typeById(t.id);
+  modal(`<h2>${isNew ? '근무 종류 추가' : '근무 종류 편집'}</h2>
+    <div class="row"><div><label>이름</label><input id="tName" value="${esc(t.name)}"></div><div class="fit" style="width:80px"><label>약칭</label><input id="tShort" maxlength="3" value="${esc(t.short)}"></div><div class="fit" style="width:70px"><label>색</label><input type="color" id="tColor" value="${esc(t.color)}"></div></div>
+    <div class="row" style="margin-top:10px"><label class="chk"><input type="checkbox" id="tOff" ${t.off ? 'checked' : ''}>휴무(근무시간 없음)</label><label class="chk"><input type="checkbox" id="tHidden" ${t.hidden ? 'checked' : ''}>선택 목록에서 감추기</label></div>
+    <h3>근무 시간</h3>
+    <div class="row"><div><label>시작 시각</label><input type="time" id="tStart" value="${esc(t.start)}"></div><div><label>종료 시각</label><input type="time" id="tEnd" value="${esc(t.end)}"></div><div><label>휴게(분)</label><input type="number" id="tBreak" min="0" value="${esc(t.breakMin)}"></div></div>
+    <div class="sub">시작과 종료가 같으면 24시간 근무로 계산합니다.</div>
+    <h3>급여</h3>
+    <div class="row"><div><label>시급(비우면 기본 시급)</label><input type="number" id="tWage" min="0" value="${esc(t.wage)}"></div><div><label>기타 수당(1회)</label><input type="number" id="tAllow" min="0" value="${esc(t.allow)}"></div><div><label>일당</label><input type="number" id="tDaily" min="0" value="${esc(t.daily)}"></div></div>
+    <div class="row" style="margin-top:16px">${!isNew ? '<button class="danger fit" data-act="type-del">삭제</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="type-save">저장</button></div>`);
+}
+function memoModal() {
+  const m = draft, isNew = !S.memos.some(x => x.id === m.id), r = m.repeat;
+  modal(`<h2>${isNew ? '새 메모' : '메모'} <span class="sub">${esc(m.date)}</span></h2>
+    <textarea id="mText" placeholder="메모를 입력하세요">${esc(m.text)}</textarea>
+    <label>색</label><div class="chips">${COLORS.map(c => `<button class="chip ${c === m.color ? 'cur' : ''}" style="background:${c};width:34px;height:30px" data-act="memo-color" data-id="${c}" aria-label="색 ${c}"></button>`).join('')}</div>
+    <div class="row"><div><label>URL</label><input id="mUrl" value="${esc(m.url)}" placeholder="http://"></div><div><label>라벨</label><input id="mLabel" value="${esc(m.label)}" list="lbls" placeholder="기본"><datalist id="lbls">${[...new Set(['기본', '업무', '개인', '중요', ...S.memos.map(x => x.label).filter(Boolean)])].map(l => `<option value="${esc(l)}">`).join('')}</datalist></div></div>
+    <div class="row" style="margin-top:8px"><label class="chk"><input type="checkbox" id="mTodo" ${m.todo ? 'checked' : ''}>할 일</label><label class="chk"><input type="checkbox" id="mAll" ${m.allDay ? 'checked' : ''}>하루 종일</label></div>
+    <div class="row"><div><label>날짜</label><input type="date" id="mDate" value="${esc(m.date)}"></div><div><label>시작</label><input type="time" id="mStart" value="${esc(m.start)}"></div><div><label>종료</label><input type="time" id="mEnd" value="${esc(m.end)}"></div></div>
+    <div class="row"><div><label>알림</label><select id="mAlarm">${[['', '없음'], ['0', '정시'], ['10', '10분 전'], ['30', '30분 전'], ['60', '1시간 전']].map(([v, n]) => `<option value="${v}" ${String(m.alarm ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <div><label>반복</label><select data-ch="memo-rep">${[['none', '반복 안 함'], ['shift', '근무에 반복'], ['dow', '요일에 반복'], ['date', '날짜에 반복(매월)']].map(([v, n]) => `<option value="${v}" ${r.kind === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
+    ${r.kind === 'shift' ? `<label>반복할 근무</label><div class="chips">${typeChips(r.ids, 'memo-rep-type')}</div>` : r.kind === 'dow' ? `<label>반복할 요일</label>${dowChips(r.dows, 'memo-rep-dow')}` : ''}
+    <div class="row" style="margin-top:16px">${!isNew ? '<button class="danger fit" data-act="memo-del">삭제</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="memo-save">저장</button></div>`);
+}
+function syncMemo() {
+  Object.assign(draft, { text: $('#mText').value, url: $('#mUrl').value.trim(), label: $('#mLabel').value.trim(), todo: $('#mTodo').checked, allDay: $('#mAll').checked, date: $('#mDate').value || draft.date, start: $('#mStart').value || '09:00', end: $('#mEnd').value, alarm: $('#mAlarm').value });
+}
+function alarmModal() {
+  const a = draft, isNew = !S.alarms.some(x => x.id === a.id);
+  modal(`<h2>알람 설정</h2>
+    <div class="row"><div><label>시각</label><input type="time" id="aTime" value="${esc(a.time)}" style="font-size:22px"></div><div><label>알람 메모</label><input id="aMemo" value="${esc(a.memo)}" placeholder="예: 출근 준비"></div></div>
+    <label>근무에 반복 (선택 안 하면 근무와 무관)</label><div class="chips">${typeChips(a.shiftIds, 'alarm-type')}</div>
+    <label>요일에 반복</label>${dowChips(a.dows, 'alarm-dow')}
+    <div class="row"><div><label>알람 조건</label><select id="aCond"><option value="and" ${a.cond === 'and' ? 'selected' : ''}>근무 이면서 요일</option><option value="or" ${a.cond === 'or' ? 'selected' : ''}>근무 또는 요일</option></select></div>
+      <div><label>알람일</label><select id="aDay"><option value="0" ${a.day === 0 ? 'selected' : ''}>근무 당일</option><option value="-1" ${a.day === -1 ? 'selected' : ''}>근무 전날</option><option value="1" ${a.day === 1 ? 'selected' : ''}>근무 다음날</option></select></div></div>
+    <div class="row" style="margin-top:16px">${!isNew ? '<button class="danger fit" data-act="alarm-del">삭제</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="alarm-save">저장</button></div>`);
+}
+function syncAlarm() { Object.assign(draft, { time: $('#aTime').value || '06:00', memo: $('#aMemo').value.trim(), cond: $('#aCond').value, day: +$('#aDay').value }); }
+
+/* ===== 공유 ===== */
+function shareCode(cal) {
+  const used = new Set([...(cal.pattern ? cal.pattern.seq : []), ...Object.values(cal.overrides)].filter(Boolean));
+  return b64enc(JSON.stringify({ v: 1, name: cal.name, color: cal.color, pattern: cal.pattern, pushes: cal.pushes, overrides: cal.overrides, types: S.types.filter(t => used.has(t.id)) }));
+}
+function importCode(code) {
+  const raw = code.trim().replace(/^.*#import=/, '');
+  const o = JSON.parse(b64dec(decodeURIComponent(raw)));
+  if (!o || o.v !== 1 || typeof o.name !== 'string') throw new Error('bad');
+  const map = {};
+  for (const t of o.types || []) {
+    const same = S.types.find(x => x.name === t.name && x.start === t.start && x.end === t.end && !!x.off === !!t.off);
+    if (same) map[t.id] = same.id;
+    else { const id = uid(); S.types.push({ ...t, id, hidden: false, wage: '', allow: '', daily: '' }); map[t.id] = id; }
+  }
+  const re = id => id ? (map[id] || null) : id;
+  const cal = { id: uid(), name: o.name, color: o.color || '#888888', pushes: o.pushes || [], overrides: {}, pattern: o.pattern ? { ...o.pattern, seq: o.pattern.seq.map(re) } : null };
+  for (const [k, v] of Object.entries(o.overrides || {})) cal.overrides[k] = re(v) || '';
+  S.calendars.push(cal); save();
+  return cal;
+}
+// 캡처로 보내기: 이번 달 달력을 이미지로 그린다
+function captureMonth(cal) {
+  const ds = gridDates(ui.y, ui.m), rows = ds.length / 7, W = 700, cw = 100, ch = 96, top = 110, c = document.createElement('canvas');
+  c.width = W; c.height = top + rows * ch + 16;
+  const g = c.getContext('2d'), font = (px, b) => g.font = `${b ? '700 ' : ''}${px}px "Malgun Gothic",sans-serif`;
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, c.height); g.textBaseline = 'middle';
+  g.fillStyle = '#1c2230'; font(30, 1); g.textAlign = 'left'; g.fillText(`${ui.y}년 ${ui.m + 1}월`, 20, 38);
+  font(18); g.fillStyle = '#7a8394'; g.textAlign = 'right'; g.fillText(cal.name, W - 20, 40);
+  g.textAlign = 'center';
+  for (let i = 0; i < 7; i++) { const dw = (i + S.settings.weekStart) % 7; g.fillStyle = dw === 0 ? '#e5484d' : dw === 6 ? '#2f6fed' : '#7a8394'; font(16); g.fillText(DOW[dw], i * cw + cw / 2, 88); }
+  ds.forEach((d, i) => {
+    const x = (i % 7) * cw, y = top + Math.floor(i / 7) * ch, out = d.getMonth() !== ui.m, hn = holidayName(d), t = typeById(shiftOf(cal, ymd(d)));
+    g.globalAlpha = out ? 0.3 : 1; g.strokeStyle = '#e4e7ee'; g.strokeRect(x + .5, y + .5, cw, ch);
+    g.fillStyle = d.getDay() === 0 || hn ? '#e5484d' : d.getDay() === 6 ? '#2f6fed' : '#1c2230'; font(17, 1); g.fillText(d.getDate(), x + cw / 2, y + 18);
+    if (hn) { font(11); g.fillText(hn, x + cw / 2, y + 36, cw - 6); }
+    if (t) {
+      g.fillStyle = t.color; g.beginPath();
+      if (S.settings.shape === 'circle') g.arc(x + cw / 2, y + 66, 20, 0, 7); else g.roundRect(x + cw / 2 - 26, y + 48, 52, 36, 9);
+      g.fill(); g.fillStyle = textOn(t.color); font(18, 1); g.fillText(t.short, x + cw / 2, y + 67);
+    }
+  });
+  g.globalAlpha = 1;
+  return c;
+}
+
+/* ===== 외부 캘린더(.ics) ===== */
+const icsEsc = s => String(s).replace(/[\\;,]/g, c => '\\' + c).replace(/\n/g, '\\n');
+function buildICS(cal) {
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//shiftcal//KO', 'CALSCALE:GREGORIAN'];
+  const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
+  const dt = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+  const dOnly = d => ymd(d).replace(/-/g, '');
+  const ev = (uidv, lines) => L.push('BEGIN:VEVENT', `UID:${uidv}@shiftcal`, `DTSTAMP:${stamp}`, ...lines, 'END:VEVENT');
+  const allDay = (d, title) => [`DTSTART;VALUE=DATE:${dOnly(d)}`, `DTEND;VALUE=DATE:${dOnly(addDays(d, 1))}`, `SUMMARY:${icsEsc(title)}`];
+  const s = new Date(ui.y, ui.m, 1);
+  for (let i = 0; i < 366; i++) {
+    const d = addDays(s, i), ds = ymd(d), t = typeById(shiftOf(cal, ds));
+    if (t && t.off) ev(`${ds}-s-${cal.id}`, allDay(d, t.name));
+    else if (t) {
+      const st = mins(t.start); let dur = (mins(t.end) - st + 1440) % 1440; if (!dur) dur = 1440;
+      const a = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, st);
+      ev(`${ds}-s-${cal.id}`, [`DTSTART:${dt(a)}`, `DTEND:${dt(new Date(a.getTime() + dur * 6e4))}`, `SUMMARY:${icsEsc(t.name + ' 근무')}`]);
+    }
+    if (cal.id !== 'me') continue;
+    for (const m of memosOn(ds)) {
+      if (m.allDay) { ev(`${ds}-${m.id}`, allDay(d, m.text)); continue; }
+      const a = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, mins(m.start)), b = m.end && mins(m.end) > mins(m.start) ? new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, mins(m.end)) : new Date(a.getTime() + 36e5);
+      ev(`${ds}-${m.id}`, [`DTSTART:${dt(a)}`, `DTEND:${dt(b)}`, `SUMMARY:${icsEsc(m.text)}`]);
+    }
+  }
+  L.push('END:VCALENDAR');
+  return L.join('\r\n');
+}
+function parseICS(text) {
+  const out = [];
+  let cur = null;
+  for (const ln of text.replace(/\r?\n[ \t]/g, '').split(/\r?\n/)) {
+    if (ln === 'BEGIN:VEVENT') cur = {};
+    else if (ln === 'END:VEVENT') { if (cur && cur.date && cur.title) out.push(cur); cur = null; }
+    else if (cur) {
+      const i = ln.indexOf(':'); if (i < 0) continue;
+      const k = ln.slice(0, i).split(';')[0].toUpperCase(), v = ln.slice(i + 1);
+      if (k === 'SUMMARY') cur.title = v.replace(/\\n/gi, ' ').replace(/\\([\\;,])/g, '$1');
+      if (k === 'DTSTART') {
+        const m = v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?/);
+        if (!m) continue;
+        if (m[4] == null) { cur.date = `${m[1]}-${m[2]}-${m[3]}`; cur.time = ''; }
+        else {
+          const d = m[7] ? new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5])) : new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]);
+          cur.date = ymd(d); cur.time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        }
+      }
+    }
+  }
+  return out;
+}
+function pickFile(accept, cb) {
+  const f = $('#file'); f.accept = accept; f.value = '';
+  f.onchange = () => { const file = f.files[0]; if (!file) return; const r = new FileReader(); r.onload = () => cb(String(r.result)); r.readAsText(file); };
+  f.click();
+}
+const newMemo = (date, over) => ({ id: uid(), date, text: '', color: COLORS[0], url: '', todo: false, done: {}, label: '', allDay: false, start: '13:00', end: '14:00', alarm: '', repeat: { kind: 'none', ids: [], dows: [] }, ...over });
+
+/* ===== 알람 ===== */
+function notify(title, body) {
+  toast(`🔔 ${title} — ${body}`);
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try { new Notification(title, { body, icon: 'icon.svg' }); }
+    catch (e) { navigator.serviceWorker && navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, icon: 'icon.svg' })); }
+  }
+}
+// R(울리는 날)에 이 알람이 해당하는지
+function alarmMatches(a, R) {
+  const sd = addDays(R, a.day === -1 ? 1 : a.day === 1 ? -1 : 0), okD = a.dows.includes(R.getDay());
+  if (!a.shiftIds.length) return okD;
+  const okS = a.shiftIds.includes(shiftOf(me(), ymd(sd)));
+  return a.cond === 'or' ? okS || okD : okS && okD;
+}
+function dueAlarms(now) {
+  const out = [], ds = ymd(now), at = t => new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, t), due = t => { const late = now - at(t); return late >= 0 && late < 10 * 6e4; };
+  for (const a of S.alarms) if (a.on && due(mins(a.time)) && alarmMatches(a, now)) out.push({ key: `a|${a.id}|${ds}|${a.time}`, title: `${a.time} 알람`, body: a.memo || (typeById(shiftOf(me(), ds)) || { name: '근무 없음' }).name });
+  for (const m of memosOn(ds)) if (!m.allDay && m.alarm !== '' && m.alarm != null && due(mins(m.start) - +m.alarm)) out.push({ key: `m|${m.id}|${ds}`, title: '메모 알림', body: `${m.start} ${m.text}` });
+  return out;
+}
+function alarmTick() {
+  if (!S.settings.alarms) return;
+  const fired = JSON.parse(localStorage.getItem(KEY + '.fired') || '[]');
+  for (const a of dueAlarms(new Date())) { if (fired.includes(a.key)) continue; fired.push(a.key); notify(a.title, a.body); }
+  localStorage.setItem(KEY + '.fired', JSON.stringify(fired.slice(-50)));
+}
+
+/* ===== 동작 ===== */
+function dayData() { return S.days[ui.sel] = S.days[ui.sel] || {}; }
+function cleanDay() { const d = S.days[ui.sel]; if (d && !d.leave && !d.sticker && !(d.extra && d.extra.length) && !Object.values(d.ot || {}).some(Boolean)) delete S.days[ui.sel]; }
+function goto(d) { ui.sel = ymd(d); ui.y = d.getFullYear(); ui.m = d.getMonth(); }
+const openDraft = (kind, obj, fn) => { draft = obj; draftKind = kind; fn(); return false; };
+const ACT = {
+  noop: () => false,
+  tab: id => { ui.tab = id; },
+  month: id => { const d = new Date(ui.y, ui.m + +id, 1); ui.y = d.getFullYear(); ui.m = d.getMonth(); },
+  today: () => goto(new Date()),
+  pick: id => goto(parse(id)),
+  day: id => goto(addDays(parse(ui.sel), +id)),
+  'goto-day': id => { goto(parse(id)); ui.tab = 'cal'; ui.dayTab = 'memo'; ui.calId = 'me'; },
+  'day-tab': id => { ui.dayTab = id; },
+  'rep-tab': id => { ui.repTab = id; },
+  'edit-mode': () => { ui.edit = !ui.edit; },
+  'set-shift': id => {
+    const cal = curCal();
+    if (id === '__auto') delete cal.overrides[ui.sel]; else cal.overrides[ui.sel] = id;
+    save();
+    if (ui.edit) goto(addDays(parse(ui.sel), 1));
+  },
+  'push-day': () => { const cal = curCal(); cal.pushes.push({ date: ui.sel, days: 1 }); cal.pushes.sort((a, b) => a.date.localeCompare(b.date)); save(); toast('이 날부터 근무를 하루 미뤘습니다 (패턴 · 미루기에서 취소)'); },
+  'set-leave': id => { const d = dayData(); if (d.leave === id) delete d.leave; else d.leave = id; cleanDay(); save(); },
+  'extra-add': () => {
+    const name = $('#exName').value.trim(), amount = +$('#exAmt').value;
+    if (!name || !amount) return toast('항목과 금액을 입력하세요');
+    const d = dayData(); (d.extra = d.extra || []).push({ id: uid(), name, amount }); save();
+  },
+  'extra-del': id => { const d = dayData(); d.extra = (d.extra || []).filter(e => e.id !== id); cleanDay(); save(); },
+  'sticker-open': () => { modal(`<h2>스티커</h2><div class="emo">${STICKERS.map(s => `<button data-act="sticker-set" data-id="${s}">${s}</button>`).join('')}</div><div class="row" style="margin-top:12px"><button data-act="sticker-set" data-id="">스티커 지우기</button><button data-act="close">닫기</button></div>`); return false; },
+  'sticker-set': id => { const d = dayData(); if (id) d.sticker = id; else delete d.sticker; cleanDay(); save(); closeModal(); },
+  // 메모
+  'memo-new': () => openDraft('memo', newMemo(ui.sel), memoModal),
+  'memo-edit': id => openDraft('memo', JSON.parse(JSON.stringify(S.memos.find(m => m.id === id))), memoModal),
+  'memo-color': id => { syncMemo(); draft.color = id; memoModal(); return false; },
+  'memo-rep-type': id => { syncMemo(); toggle(draft.repeat.ids, id); memoModal(); return false; },
+  'memo-rep-dow': id => { syncMemo(); toggle(draft.repeat.dows, +id); memoModal(); return false; },
+  'memo-save': () => {
+    syncMemo();
+    if (!draft.text.trim()) { toast('메모 내용을 입력하세요'); return false; }
+    const i = S.memos.findIndex(m => m.id === draft.id);
+    if (i >= 0) S.memos[i] = draft; else S.memos.push(draft);
+    save(); closeModal();
+  },
+  'memo-del': () => { S.memos = S.memos.filter(m => m.id !== draft.id); save(); closeModal(); },
+  // 근무표
+  'cal-new': () => openDraft('cal', { id: uid(), name: '', color: '#10b981', pattern: null, pushes: [], overrides: {} }, calModal),
+  'cal-edit': id => openDraft('cal', JSON.parse(JSON.stringify(S.calendars.find(c => c.id === id))), calModal),
+  'seq-add': id => { syncCal(); draft.pattern.seq.push(id); calModal(); return false; },
+  'seq-pop': () => { syncCal(); draft.pattern.seq.pop(); calModal(); return false; },
+  'seq-clear': () => { syncCal(); draft.pattern.seq = []; calModal(); return false; },
+  'push-add': () => {
+    const date = $('#psDate').value, days = Math.floor(+$('#psDays').value);
+    if (!date || !(days > 0)) { toast('날짜와 일수를 확인하세요'); return false; }
+    syncCal(); draft.pushes.push({ date, days }); draft.pushes.sort((a, b) => a.date.localeCompare(b.date)); calModal(); return false;
+  },
+  'push-del': id => { syncCal(); draft.pushes.splice(+id, 1); calModal(); return false; },
+  'cal-save': () => {
+    syncCal();
+    if (!draft.pattern.seq.length) draft.pattern = null;
+    const i = S.calendars.findIndex(c => c.id === draft.id);
+    if (i >= 0) S.calendars[i] = draft; else S.calendars.push(draft);
+    save(); closeModal(); toast('저장했습니다');
+  },
+  'cal-del': () => {
+    if (!confirm(`'${draft.name}' 근무표를 삭제할까요?`)) return false;
+    S.calendars = S.calendars.filter(c => c.id !== draft.id); if (ui.calId === draft.id) ui.calId = 'me';
+    save(); closeModal();
+  },
+  'teams-open': () => {
+    const c = me();
+    if (!c.pattern) { toast('먼저 내 근무에 패턴을 설정하세요'); return false; }
+    const n = c.pattern.seq.length;
+    modal(`<h2>다른 조 자동 생성</h2><div class="sub">내 근무(${n}일 주기)와 같은 패턴을 며칠씩 밀어 다른 조의 근무표를 만듭니다. 예: 4조 3교대 8일 주기면 조 수 4, 간격 2일.</div>
+      <div class="row"><div><label>전체 조 수(내 조 포함)</label><input type="number" id="tmN" min="2" max="12" value="${Math.min(4, Math.max(2, Math.round(n / 2)))}"></div><div><label>조 사이 간격(일)</label><input type="number" id="tmGap" min="1" value="${Math.max(1, Math.round(n / Math.min(4, Math.max(2, Math.round(n / 2)))))}"></div></div>
+      <div class="row" style="margin-top:16px"><button data-act="close">취소</button><button class="pri" data-act="teams-make">만들기</button></div>`);
+    return false;
+  },
+  'teams-make': () => {
+    const c = me(), n = Math.min(12, Math.max(2, +$('#tmN').value || 2)), gap = Math.max(1, +$('#tmGap').value || 1), L = c.pattern.seq.length;
+    for (let i = 1; i < n; i++) S.calendars.push({ id: uid(), name: `${i + 1}조`, color: COLORS[i % COLORS.length], pushes: JSON.parse(JSON.stringify(c.pushes)), overrides: {}, pattern: { ...c.pattern, seq: [...c.pattern.seq], startIndex: (((c.pattern.startIndex || 0) - gap * i) % L + L) % L } });
+    save(); closeModal(); toast(`${n - 1}개 조를 만들었습니다`);
+  },
+  'share-open': () => {
+    modal(`<h2>공유</h2><div class="list">
+      <div data-act="cal-share" data-id="${curCal().id}" style="cursor:pointer"><span class="grow"><b>🔗 링크로 보내기</b><div class="sub">상대가 링크나 코드로 내 근무표를 가져갈 수 있어요</div></span></div>
+      <div data-act="capture" style="cursor:pointer"><span class="grow"><b>🖼️ 캡처로 보내기</b><div class="sub">이번 달 달력을 이미지로 저장하거나 공유해요</div></span></div></div>
+      <button style="width:100%;margin-top:12px" data-act="close">닫기</button>`);
+    return false;
+  },
+  capture: () => {
+    captureMonth(curCal()).toBlob(async b => {
+      const name = `근무표-${ui.y}-${pad(ui.m + 1)}.png`, file = new File([b], name, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { /* 취소하면 파일로 저장 */ } }
+      download(name, b); toast('이미지로 저장했습니다');
+    });
+    closeModal(); return false;
+  },
+  'cal-share': id => {
+    const code = shareCode(S.calendars.find(c => c.id === id)), link = location.origin + location.pathname + '#import=' + encodeURIComponent(code);
+    modal(`<h2>근무표 공유</h2><div class="sub">아래 링크나 코드를 상대에게 보내면, 상대 앱의 "공유 코드로 가져오기"에서 내 근무표를 볼 수 있습니다.</div>
+      <label>링크</label><textarea id="shLink" readonly>${esc(link)}</textarea><label>코드</label><textarea id="shCode" readonly>${esc(code)}</textarea>
+      <div class="row" style="margin-top:12px"><button data-act="close">닫기</button><button data-act="copy" data-id="shCode">코드 복사</button><button class="pri" data-act="copy" data-id="shLink">링크 복사</button></div>`);
+    return false;
+  },
+  copy: id => { const v = $('#' + id).value; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('복사했습니다'), () => { $('#' + id).select(); toast('선택된 내용을 복사하세요'); }); return false; },
+  'import-open': () => { modal(`<h2>공유 코드로 가져오기</h2><textarea id="imCode" placeholder="공유받은 코드나 링크를 붙여넣으세요" style="min-height:120px"></textarea><div class="row" style="margin-top:12px"><button data-act="close">취소</button><button class="pri" data-act="import-do">가져오기</button></div>`); return false; },
+  'import-do': () => {
+    try { const c = importCode($('#imCode').value); closeModal(); toast(`'${c.name}' 근무표를 가져왔습니다`); }
+    catch (e) { toast('코드가 올바르지 않습니다'); return false; }
+  },
+  // 근무 종류
+  'type-new': () => openDraft('type', { id: uid(), name: '', short: '', color: '#0ea5e9', start: '09:00', end: '18:00', breakMin: 60, off: false, hidden: false, wage: '', allow: '', daily: '' }, typeModal),
+  'type-edit': id => openDraft('type', { ...typeById(id) }, typeModal),
+  'type-move': (id, x) => { const i = S.types.findIndex(t => t.id === id), j = i + +x; if (j < 0 || j >= S.types.length) return false; [S.types[i], S.types[j]] = [S.types[j], S.types[i]]; save(); },
+  'type-save': () => {
+    const name = $('#tName').value.trim();
+    if (!name) { toast('이름을 입력하세요'); return false; }
+    Object.assign(draft, { name, short: $('#tShort').value.trim() || name.slice(0, 1), color: $('#tColor').value, off: $('#tOff').checked, hidden: $('#tHidden').checked, start: $('#tStart').value || '00:00', end: $('#tEnd').value || '00:00', breakMin: Math.max(0, +$('#tBreak').value || 0), wage: $('#tWage').value, allow: $('#tAllow').value, daily: $('#tDaily').value });
+    const i = S.types.findIndex(t => t.id === draft.id);
+    if (i >= 0) S.types[i] = draft; else S.types.push(draft);
+    save(); closeModal();
+  },
+  'type-del': () => {
+    if (!confirm(`'${draft.name}' 종류를 삭제할까요? 이 근무로 입력된 날은 근무 없음으로 보입니다.`)) return false;
+    S.types = S.types.filter(t => t.id !== draft.id); save(); closeModal();
+  },
+  'leave-add': () => { const name = $('#lvName').value.trim(); if (!name) return toast('이름을 입력하세요'); S.leaveTypes.push({ id: uid(), name, days: Math.max(0, +$('#lvDays').value || 0), paid: $('#lvPaid').checked }); save(); },
+  'leave-del': id => { S.leaveTypes = S.leaveTypes.filter(x => x.id !== id); save(); },
+  'ot-add': () => { const name = $('#otName').value.trim(); if (!name) return toast('이름을 입력하세요'); S.otTypes.push({ id: uid(), name, rate: Math.max(0, +$('#otRate').value || 1) }); save(); },
+  'ot-del': id => { S.otTypes = S.otTypes.filter(x => x.id !== id); save(); },
+  close: () => closeModal(),
+  // 알람
+  'alarm-new': () => openDraft('alarm', { id: uid(), time: '06:00', on: true, shiftIds: [], dows: [0, 1, 2, 3, 4, 5, 6], cond: 'and', day: 0, memo: '' }, alarmModal),
+  'alarm-edit': id => openDraft('alarm', JSON.parse(JSON.stringify(S.alarms.find(a => a.id === id))), alarmModal),
+  'alarm-type': id => { syncAlarm(); toggle(draft.shiftIds, id); alarmModal(); return false; },
+  'alarm-dow': id => { syncAlarm(); toggle(draft.dows, +id); alarmModal(); return false; },
+  'alarm-save': () => {
+    syncAlarm();
+    if (!draft.dows.length && !draft.shiftIds.length) { toast('근무나 요일을 하나 이상 고르세요'); return false; }
+    const i = S.alarms.findIndex(a => a.id === draft.id);
+    if (i >= 0) S.alarms[i] = draft; else S.alarms.push(draft);
+    S.alarms.sort((a, b) => a.time.localeCompare(b.time));
+    if (!S.settings.alarms) { S.settings.alarms = true; if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); }
+    save(); closeModal();
+  },
+  'alarm-del': () => { S.alarms = S.alarms.filter(a => a.id !== draft.id); save(); closeModal(); },
+  'alarm-test': () => {
+    if (!('Notification' in window)) return toast('이 브라우저는 알림을 지원하지 않습니다');
+    Notification.requestPermission().then(p => p === 'granted' ? notify('테스트 알림', '근무 알람이 이렇게 표시됩니다') : toast('알림 권한이 허용되지 않았습니다'));
+    return false;
+  },
+  // 설정
+  'ics-export': () => { download('근무표.ics', buildICS(curCal()), 'text/calendar'); return false; },
+  'ics-import': () => {
+    pickFile('.ics,text/calendar', text => {
+      const evs = parseICS(text);
+      for (const e of evs) S.memos.push(newMemo(e.date, { text: e.title, allDay: !e.time, start: e.time || '09:00', end: '', label: '가져옴' }));
+      save(); render(); toast(`일정 ${evs.length}개를 메모로 가져왔습니다`);
+    });
+    return false;
+  },
+  backup: () => { download(`근무캘린더-백업-${ymd(new Date())}.json`, JSON.stringify(S), 'application/json'); return false; },
+  restore: () => {
+    pickFile('.json,application/json', text => {
+      try {
+        const o = JSON.parse(text);
+        if (!o || !Array.isArray(o.types) || !Array.isArray(o.calendars) || !o.calendars.length || o.calendars[0].id !== 'me') throw 0;
+        if (!confirm('현재 데이터를 백업 파일 내용으로 바꿉니다. 계속할까요?')) return;
+        localStorage.setItem(KEY, text); S = load(); ui.calId = 'me'; render(); toast('복원했습니다');
+      } catch (e) { toast('백업 파일이 올바르지 않습니다'); }
+    });
+    return false;
+  },
+  reset: () => { if (!confirm('모든 근무표와 메모가 삭제됩니다. 초기화할까요?')) return false; S = defaults(); ui.calId = 'me'; save(); },
+};
+const CH = {
+  calId: el => { ui.calId = el.value; },
+  q: el => { ui.q = el.value; },
+  label: el => { ui.label = el.value; },
+  ot: el => { const d = dayData(); d.ot = d.ot || {}; const v = Math.max(0, +el.value || 0); if (v) d.ot[el.dataset.id] = v; else delete d.ot[el.dataset.id]; cleanDay(); save(); },
+  monthMemo: el => { const k = `${ui.y}-${pad(ui.m + 1)}`; if (el.value.trim()) S.monthMemo[k] = el.value; else delete S.monthMemo[k]; save(); return false; },
+  todo: el => { const m = S.memos.find(x => x.id === el.dataset.id); m.done = m.done || {}; if (el.checked) m.done[el.dataset.x] = true; else delete m.done[el.dataset.x]; save(); },
+  'alarm-on': el => { S.alarms.find(a => a.id === el.dataset.id).on = el.checked; save(); },
+  'memo-rep': el => { syncMemo(); draft.repeat.kind = el.value; memoModal(); return false; },
+  set: el => {
+    const k = el.dataset.k, numKeys = ['weekStart', 'fontScale'];
+    S.settings[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' || numKeys.includes(k) ? Math.max(0, +el.value || 0) : k === 'lunarAlways' ? !!el.value : el.value;
+    save();
+    if (k === 'alarms' && el.checked && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  },
+  preset: el => { if (el.value === '') return false; syncCal(); draft.pattern.seq = PRESETS[+el.value].seq.filter(id => typeById(id)); draft.pattern.startIndex = 0; calModal(); return false; },
+};
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  if (ACT[el.dataset.act](el.dataset.id, el.dataset.x) !== false) render();
+});
+document.addEventListener('change', e => {
+  const el = e.target.closest('[data-ch]');
+  if (!el) return;
+  if (CH[el.dataset.ch](el) !== false) render();
+});
+$('#dlg').addEventListener('close', () => { draft = null; });
+// 좌우로 밀어 달 이동
+let tx = null;
+document.addEventListener('touchstart', e => { tx = e.target.closest('#grid') ? e.touches[0].clientX : null; }, { passive: true });
+document.addEventListener('touchend', e => {
+  if (tx == null) return;
+  const dx = e.changedTouches[0].clientX - tx; tx = null;
+  if (Math.abs(dx) > 60) { ACT.month(dx < 0 ? 1 : -1); render(); }
+}, { passive: true });
+
+/* ===== 시작 ===== */
+function boot() {
+  const m = location.hash.match(/^#import=(.+)$/);
+  if (m) {
+    history.replaceState(null, '', location.pathname);
+    try { if (confirm('공유받은 근무표를 가져올까요?')) { const c = importCode(m[1]); ui.tab = 'team'; toast(`'${c.name}' 근무표를 가져왔습니다`); } }
+    catch (e) { toast('공유 링크가 올바르지 않습니다'); }
+  }
+  render();
+  alarmTick(); setInterval(alarmTick, 20000);
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+window.__app = { get S() { return S; }, ui, shiftOf, holidaysOf, lunar, typeMinutes, dayInfo, stats, periodDates, memosOn, alarmMatches, dueAlarms, shareCode, importCode, buildICS, parseICS, captureMonth, monthDates, newMemo, render, save, defaults, ACT };
+boot();
