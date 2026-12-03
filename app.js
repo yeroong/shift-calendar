@@ -47,10 +47,11 @@ function defaults() {
   return {
     types: [
       T('D', '주간', '주', '#f59e0b', '07:00', '15:00', 60, false), T('E', '오후', '오', '#10b981', '15:00', '23:00', 60, false),
-      T('N', '야간', '야', '#4f46e5', '23:00', '07:00', 60, false), T('T', '당직', '당', '#db2777', '09:00', '09:00', 120, false),
+      T('N', '야간', '야', '#4f46e5', '23:00', '07:00', 60, false), T('T', '당직', '당', '#ffd400', '09:00', '09:00', 120, false),
       T('B', '비번', '비', '#e5484d', '00:00', '00:00', 0, true), T('O', '휴무', '휴', '#e5484d', '00:00', '00:00', 0, true),
     ],
     calendars: [{ id: 'me', name: '내 근무', color: '#2f6fed', pattern: null, pushes: [], overrides: {} }],
+    uiVer: 1,
     days: {},        // 날짜별: { ot:{종류:시간}, leave:근태id, sticker, extra:[{id,name,amount}] }
     memos: [],       // { id,date,text,color,url,todo,done:{날짜:true},label,allDay,start,end,alarm,repeat:{kind,ids,dows} }
     monthMemo: {},   // 'YYYY-MM' -> 글
@@ -68,7 +69,16 @@ let S = load();
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
-    if (s && Array.isArray(s.types) && Array.isArray(s.calendars)) { const d = defaults(); return { ...d, ...s, settings: { ...d.settings, ...s.settings } }; }
+    if (s && Array.isArray(s.types) && Array.isArray(s.calendars)) {
+      const d = defaults();
+      if (!s.uiVer) { // 예전 버전에서 저장된 색·모양을 새 화면에 맞춘다
+        for (const t of s.types) {
+          if (t.plain === undefined) t.plain = !!t.off;
+          if (t.off && ['#9ca3af', '#fca5a5'].includes(t.color)) t.color = '#e5484d';
+          if (t.id === 'T' && t.color === '#db2777') t.color = '#ffd400';
+        }
+        s.settings = { ...s.settings, shape: 'circle' }; s.uiVer = 1;
+      } return { ...d, ...s, settings: { ...d.settings, ...s.settings } }; }
   } catch (e) { /* 손상된 데이터는 기본값으로 */ }
   return defaults();
 }
