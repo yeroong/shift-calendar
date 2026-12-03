@@ -122,3 +122,32 @@ dialog.sheet{margin-bottom:0;width:min(520px,100vw);max-width:100vw;border-radiu
 dialog.sheet .card{margin:6px}
 
 .memo{display:flex;align-items:center;gap:8px}
+
+/* 달 넘김 */
+#pager{overflow:hidden;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+#track{display:flex;align-items:flex-start;transform:translateX(-100%);will-change:transform}
+#track>.grid{flex:0 0 100%;min-width:0}
+@media (prefers-reduced-motion:reduce){#track,#pager{transition-duration:.01s!important}}
+
+/* 얇고 조금 작은 글꼴 */
+html,body{font-family:Roboto,"Noto Sans KR","Noto Sans CJK KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;font-size:14px;font-weight:400}
+h2{font-size:16px;font-weight:500}
+h3{font-weight:500}
+b,th{font-weight:500}
+.top .title{font-weight:500}
+.caltop .title{font-size:19px;font-weight:500;letter-spacing:.2px}
+.caltop button.ghost{font-size:17px}
+.dow{font-size:11px;padding:5px 0}
+.grid.full .n{font-size:11.5px;font-weight:400}
+.grid.full .rt{font-size:8.5px}
+.grid.full .bd{min-height:36px}
+.grid.full .badge{min-width:calc(28px*var(--fs));height:calc(28px*var(--fs));line-height:calc(24px*var(--fs));font-size:calc(13px*var(--fs));font-weight:500}
+.grid.full .badge.plain{font-size:calc(14px*var(--fs));font-weight:500}
+.grid.full .mm{font-size:9.5px;line-height:12px;font-weight:400}
+.badge,.chip{font-weight:500}
+.chip{font-size:12.5px}
+.big{font-weight:500}
+.subtabs button{font-weight:500}
+.mmemo{font-size:13px}
+#tabs button{font-size:10px}
+#tabs button span{font-size:17px}

@@ -237,6 +237,7 @@ function render() {
   r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && (ui.tab === 'rep' || ui.tab === 'memos'))));
   $('#app').innerHTML = ({ cal: viewCal, team: viewTeam, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos })[ui.tab]();
+  const pg = $('#pager'); if (pg) { pg.style.transition = 'none'; pg.style.height = $('#grid').offsetHeight + 'px'; }
   const d = $('#dlg');
   if (ui.sheet && ui.tab === 'cal' && !ui.edit) { modal(dayPanel(curCal()) + '<button style="width:100%;margin-top:10px" data-act="close">닫기</button>'); modalKind = 'sheet'; d.classList.add('sheet'); }
   else if (modalKind === 'sheet') { ui.sheet = false; closeModal(); }
@@ -258,11 +259,11 @@ function gridDates(y, m) {
   const need = Math.ceil((dayDiff(start, new Date(y, m + 1, 0)) + 1) / 7);
   return Array.from({ length: (S.settings.sixWeeks ? 6 : need) * 7 }, (_, i) => addDays(start, i));
 }
-function viewCal() {
-  const cal = curCal(), st = S.settings, tds = ymd(new Date()), isMe = cal.id === 'me', dates = gridDates(ui.y, ui.m);
+function monthPanel(y, m, cur) {
+  const cal = curCal(), st = S.settings, tds = ymd(new Date()), isMe = cal.id === 'me', dates = gridDates(y, m);
   let cells = '';
   dates.forEach((d, i) => {
-    const ds = ymd(d), hn = holidayName(d), day = isMe ? (S.days[ds] || {}) : {}, out = d.getMonth() !== ui.m;
+    const ds = ymd(d), hn = holidayName(d), day = isMe ? (S.days[ds] || {}) : {}, out = d.getMonth() !== m;
     const payday = false;
     const cls = ['cell', out && 'out', ds === ui.sel && 'sel', ds === tds && 'today', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', hn && 'hol', payday && 'pay'].filter(Boolean).join(' ');
     const l = st.lunar ? lunar(d) : null, showL = l && (st.lunarAlways || l.d === 1 || l.d === 15);
@@ -277,6 +278,11 @@ function viewCal() {
       ${ms.slice(0, 2).map(m => `<div class="mm" style="background:${esc(m.color)};color:${textOn(m.color)}">${esc(m.text)}</div>`).join('')}${ms.length > 2 ? `<div class="ex">+${ms.length - 2}</div>` : ''}
     </div>`;
   });
+  return `<div class="grid full" ${cur ? 'id="grid"' : 'aria-hidden="true"'} style="--rows:${dates.length / 7}">${cells}</div>`;
+}
+function viewCal() {
+  const cal = curCal(), st = S.settings, isMe = cal.id === 'me';
+  const P = off => { const d = new Date(ui.y, ui.m + off, 1); return monthPanel(d.getFullYear(), d.getMonth(), !off); };
   const dow = Array.from({ length: 7 }, (_, i) => { const w = (i + st.weekStart) % 7; return `<div class="dow" style="${w === 0 ? 'color:var(--red)' : w === 6 ? 'color:var(--blue)' : ''}">${DOW[w]}</div>`; }).join(''), mk = `${ui.y}-${pad(ui.m + 1)}`;
   return `<div class="top caltop">
     <button class="ghost" data-act="menu-open" aria-label="메뉴">☰</button>
@@ -286,7 +292,7 @@ function viewCal() {
     <button class="ghost" data-act="share-open" aria-label="공유" title="공유">🔗</button>
     <button class="ghost" data-act="tab" data-id="rep" aria-label="보고서" title="보고서">📊</button></div>
   <div class="grid">${dow}</div>
-  <div class="grid full" id="grid" style="--rows:${dates.length / 7}">${cells}</div>
+  <div id="pager"><div id="track">${P(-1)}${P(0)}${P(1)}</div></div>
   ${st.showMonthMemo && isMe ? `<input class="mmemo" data-ch="monthMemo" placeholder="월별 메모" aria-label="월별 메모" value="${esc(S.monthMemo[mk] || '')}">` : ''}
   ${ui.edit ? dayPanel(cal) + '<button class="pri" style="margin:0 10px 10px;width:calc(100% - 20px)" data-act="edit-mode">빠른 입력 끝내기</button>' : ''}`;
 }
@@ -637,11 +643,25 @@ function alarmTick() {
 function dayData() { return S.days[ui.sel] = S.days[ui.sel] || {}; }
 function cleanDay() { const d = S.days[ui.sel]; if (d && !d.leave && !d.sticker && !(d.extra && d.extra.length) && !Object.values(d.ot || {}).some(Boolean)) delete S.days[ui.sel]; }
 function goto(d) { ui.sel = ymd(d); ui.y = d.getFullYear(); ui.m = d.getMonth(); }
+function shiftMonth(n) { const d = new Date(ui.y, ui.m + n, 1); ui.y = d.getFullYear(); ui.m = d.getMonth(); }
+// 달 넘김: 옆 달 화면이 밀려 들어오는 애니메이션
+let sliding = false;
+function slide(dir) {
+  const tr = $('#track'), pg = $('#pager');
+  if (!tr || sliding) return;
+  sliding = true;
+  const ease = '.3s cubic-bezier(.22,.8,.24,1)';
+  pg.style.transition = 'height ' + ease; pg.style.height = tr.children[1 + dir].offsetHeight + 'px';
+  tr.style.transition = 'transform ' + ease; tr.style.transform = `translateX(${-100 - 100 * dir}%)`;
+  const done = () => { if (!sliding) return; sliding = false; shiftMonth(dir); render(); };
+  tr.addEventListener('transitionend', e => { if (e.target === tr) done(); });
+  setTimeout(done, 420);
+}
 const openDraft = (kind, obj, fn) => { draft = obj; draftKind = kind; fn(); return false; };
 const ACT = {
   noop: () => false,
   tab: id => { ui.tab = id; ui.sheet = false; if ($('#dlg').open) closeModal(); },
-  month: id => { const d = new Date(ui.y, ui.m + +id, 1); ui.y = d.getFullYear(); ui.m = d.getMonth(); },
+  month: id => { if (ui.tab === 'cal' && $('#track')) { slide(+id); return false; } shiftMonth(+id); },
   today: () => goto(new Date()),
   pick: id => { goto(parse(id)); if (ui.tab === 'cal' && !ui.edit) { ui.sheet = true; if (ui.calId === 'me' && memosOn(id).length) ui.dayTab = 'memo'; } },
   day: id => goto(addDays(parse(ui.sel), +id)),
@@ -838,6 +858,7 @@ const CH = {
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
+  if (swallow && el.closest('#pager')) return; // 끌어서 넘긴 직후의 탭은 무시
   if (ACT[el.dataset.act](el.dataset.id, el.dataset.x) !== false) render();
 });
 document.addEventListener('change', e => {
@@ -847,14 +868,36 @@ document.addEventListener('change', e => {
 });
 $('#dlg').addEventListener('cancel', () => { if (modalKind === 'sheet') ui.sheet = false; draft = null; modalKind = ''; });
 $('#dlg').addEventListener('click', e => { if (e.target.id === 'dlg') { ACT.close(); render(); } });
-// 좌우로 밀어 달 이동
-let tx = null;
-document.addEventListener('touchstart', e => { tx = e.target.closest('#grid') ? e.touches[0].clientX : null; }, { passive: true });
-document.addEventListener('touchend', e => {
-  if (tx == null) return;
-  const dx = e.changedTouches[0].clientX - tx; tx = null;
-  if (Math.abs(dx) > 60) { ACT.month(dx < 0 ? 1 : -1); render(); }
-}, { passive: true });
+// 좌우로 끌면 달력이 손가락을 따라오고, 놓으면 옆 달로 넘어가거나 제자리로 돌아온다
+let drag = null, swallow = false;
+document.addEventListener('pointerdown', e => {
+  const pg = e.target.closest('#pager');
+  if (!pg || sliding || (e.pointerType === 'mouse' && e.button)) return;
+  drag = { x: e.clientX, y: e.clientY, t: performance.now(), w: pg.clientWidth, on: false, dx: 0 };
+});
+document.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.on) {
+    if (Math.abs(dx) < 10) return;
+    if (Math.abs(dy) > Math.abs(dx)) { drag = null; return; }
+    drag.on = true;
+  }
+  drag.dx = dx;
+  const tr = $('#track');
+  if (tr) { tr.style.transition = 'none'; tr.style.transform = `translateX(calc(-100% + ${dx}px))`; }
+});
+function dragEnd(e) {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (!d.on) return;
+  swallow = true; setTimeout(() => { swallow = false; }, 350);
+  const fast = Math.abs(d.dx) / Math.max(1, performance.now() - d.t) > 0.45;
+  if (e.type === 'pointerup' && (Math.abs(d.dx) > d.w * 0.22 || (fast && Math.abs(d.dx) > 30))) slide(d.dx < 0 ? 1 : -1);
+  else { const tr = $('#track'); if (tr) { tr.style.transition = 'transform .2s ease-out'; tr.style.transform = 'translateX(-100%)'; } }
+}
+document.addEventListener('pointerup', dragEnd);
+document.addEventListener('pointercancel', dragEnd);
 
 /* ===== 시작 ===== */
 function boot() {
