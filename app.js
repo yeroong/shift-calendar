@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-15'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-16'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -1091,7 +1091,8 @@ function viewMenu() {
   <div class="card mlcard"><h3 class="lih" style="margin-top:0">${sd.getMonth() + 1}월 ${sd.getDate()}일 (${DOW[sd.getDay()]})${ui.sel === tds ? ' · 오늘' : ''}</h3>
     <div class="lis">${day.map(x => `<div class="li ${ui.fx === x.id ? 'fx-new' : ''}" data-act="meal-edit" data-id="${x.id}" style="cursor:pointer"><span class="tag fit">${MTIME.find(t => t[0] === x.meal)[1]}</span><span class="grow">${esc(x.name)}${x.shop ? ` <span class="sub">${esc(x.shop)}</span>` : ''}</span>${x.how ? `<span class="sub fit">${MHOW.find(t => t[0] === x.how)[1]}</span>` : ''}<span class="tag fit" style="background:${mcat(x.cat)[2]};color:#fff">${mcat(x.cat)[1]}</span></div>`).join('') || '<div class="sub" style="padding:8px 0">기록이 없습니다</div>'}</div>
     <div class="row" style="margin-top:8px"><select class="fit" data-ch="ml-meal" id="mlMeal" aria-label="끼니">${MTIME.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('')}</select><input id="mlText" maxlength="100" enterkeyhint="done" placeholder="먹은 것 (예: 김치찌개)"><button class="fit pri" data-act="meal-add">추가</button></div>
-    ${fav.length ? `<div class="chips" style="margin-top:8px">${fav.map(k => `<button class="chip plain" data-act="meal-quick" data-id="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}</div>`;
+    ${fav.length ? `<div class="chips" style="margin-top:8px">${fav.map(k => `<button class="chip plain" data-act="meal-quick" data-id="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}
+    <button class="ghost sub" style="margin-top:8px;padding-left:0" data-act="meal-bulk">여러 개 한꺼번에 넣기</button></div>`;
 }
 function mealModal() {
   const x = draft, opt = (list, cur) => list.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('');
@@ -1102,7 +1103,37 @@ function mealModal() {
     <div class="who in"><span class="sub">누가</span>${whoChips(x.who, 'meal-who')}</div>
     <div class="row" style="margin-top:16px"><button class="danger fit" data-act="meal-del">삭제</button><button data-act="close">취소</button><button class="pri" data-act="meal-save">저장</button></div>`);
 }
+// 한 줄에 하나: "2026-12-05 점심 중식 짬뽕 | 집밥" (분류와 | 뒤는 없어도 된다)
+function mealParse(text) {
+  const out = [], bad = [];
+  text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#')).forEach(line => {
+    const [main, tail = ''] = line.split('|').map(x => x.trim()), t = main.split(/\s+/);
+    const date = (t.shift() || '').replace(/[./]/g, '-'), mt = MTIME.find(x => x[1] === t[0]);
+    if (!isDate(date) || isNaN(parse(date)) || !mt) { bad.push(line); return; }
+    t.shift();
+    const ct = MCAT.find(x => x[1] === t[0]); if (ct) t.shift();
+    const name = t.join(' ').slice(0, 100), hw = MHOW.find(x => x[1] === tail);
+    if (!name) { bad.push(line); return; }
+    out.push({ date, meal: mt[0], name, cat: ct ? ct[0] : mealGuess(name), how: hw ? hw[0] : '', shop: '' });
+  });
+  return { out, bad };
+}
 const MEAL_ACT = {
+  'meal-bulk': () => { modal(`<h2>여러 개 한꺼번에 넣기</h2><div class="sub">한 줄에 하나씩 <b>날짜 끼니 분류 메뉴</b> 순서로 적습니다. 분류는 빼도 됩니다.<br>예: 2026-12-05 점심 중식 짬뽕 | 집밥</div>
+    <textarea id="mbText" style="min-height:220px;margin-top:8px" placeholder="2026-12-05 점심 중식 짬뽕"></textarea>
+    <div class="row" style="margin-top:12px"><button data-act="close">취소</button><button class="pri" data-act="meal-bulk-go">넣기</button></div>`); return false; },
+  'meal-bulk-go': () => {
+    const { out, bad } = mealParse($('#mbText').value); let n = 0, dup = 0;
+    S.meals = S.meals || [];
+    out.forEach((x, i) => {
+      if (S.meals.some(m => m.date === x.date && m.meal === x.meal && m.name === x.name)) { dup++; return; }
+      S.meals.push({ id: uid() + uid(), ...x, who: ui.who, at: Date.now() + i }); n++;
+    });
+    if (!n && !dup) { toast(bad.length ? `읽을 수 있는 줄이 없습니다 (${bad.length}줄)` : '내용을 붙여 넣으세요'); return false; }
+    if (n) save();
+    if (out.length) { const last = out.map(x => x.date).sort().pop(), d = parse(last); ui.y = d.getFullYear(); ui.m = d.getMonth(); ui.sel = last; }
+    closeModal(); toast(`${n}개 넣었습니다${dup ? ` · 이미 있는 것 ${dup}개 건너뜀` : ''}${bad.length ? ` · 못 읽은 줄 ${bad.length}개` : ''}`);
+  },
   'meal-tab': id => { ui.mlTab = id; },
   'meal-scope': id => { ui.mlScope = id; },
   'meal-pick': id => { ui.sel = id; },
