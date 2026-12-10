@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-3'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-4'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -756,7 +756,7 @@ function applyKey(k, v) {
     const id = k.slice(2), i = S.coupons.findIndex(c => c.id === id);
     if (gone) { if (i >= 0) S.coupons.splice(i, 1); delete cpImg[id]; idbDo('readwrite', st => st.delete(id)).catch(() => {}); }
     else if (isObj(v) && v.id === id && isStr(v.name)) {
-      const c = { id, name: v.name, shop: String(v.shop || ''), exp: isDate(v.exp) ? v.exp : '', code: String(v.code || ''), memo: String(v.memo || ''), img: +v.img || 0, used: +v.used || 0, at: +v.at || 0 };
+      const c = { id, who: WHO[v.who] ? v.who : 'all', name: v.name, shop: String(v.shop || ''), exp: isDate(v.exp) ? v.exp : '', code: String(v.code || ''), memo: String(v.memo || ''), img: +v.img || 0, used: +v.used || 0, at: +v.at || 0 };
       if (i >= 0) S.coupons[i] = c; else S.coupons.push(c);
     }
   }
@@ -966,16 +966,19 @@ function cpDday(c) {
   return n < 0 ? `<span class="dd over">기한 지남</span> <span class="sub">${txt}</span>` : `<span class="dd ${n <= 7 ? 'soon' : ''}">${n === 0 ? '오늘까지' : 'D-' + n}</span> <span class="sub">${txt}</span>`;
 }
 const cpPic = (c, cls) => { const src = cpSrc(c); return c.img ? `<img class="${cls}" data-cp="${c.id}" alt="" ${src ? `src="${src}"` : 'hidden'}>` : ''; };
+const cpWho = c => WHO[c.who] ? c.who : 'all';
+const whoChips = (cur, act) => [['all', '함께'], ['tw', '태원'], ['yr', '예린']].map(([k, n]) => `<button class="${cur === k ? 'on' : ''}" data-act="${act}" data-id="${k}">${n}</button>`).join('');
 function viewCoupon() {
-  const all = S.coupons || [], live = all.filter(c => !c.used), gone = all.filter(c => c.used), trash = ui.cpTab === 'trash';
+  const all = (S.coupons || []).filter(c => ui.who === 'all' || cpWho(c) === 'all' || cpWho(c) === ui.who), live = all.filter(c => !c.used), gone = all.filter(c => c.used), trash = ui.cpTab === 'trash';
   const list = trash ? gone.sort((a, b) => b.used - a.used) : live.sort((a, b) => (a.exp || '9999').localeCompare(b.exp || '9999') || a.name.localeCompare(b.name));
   const used = t => { const d = new Date(t); return `${d.getMonth() + 1}.${d.getDate()} 사용`; };
   return `${backBar('쿠폰함')}
+  <div class="who">${whoChips(ui.who, 'who')}</div>
   <div class="card"><div class="subtabs" style="margin:0 0 10px">${[['live', `사용 가능 ${live.length}`], ['trash', `휴지통 ${gone.length}`]].map(([k, n]) => `<button class="${(trash ? 'trash' : 'live') === k ? 'on' : ''}" data-act="cp-tab" data-id="${k}">${n}</button>`).join('')}</div>
     ${trash ? (gone.length ? '<button class="danger" style="width:100%;margin-bottom:10px" data-act="cp-empty">휴지통 비우기</button>' : '') : '<button class="pri" style="width:100%;margin-bottom:10px" data-act="cp-new">+ 쿠폰 추가</button>'}
     <div class="cps">${list.map(c => `<div class="cp ${trash ? 'used' : ''}">
       <div class="cpt" data-act="cp-open" data-id="${c.id}">${cpPic(c, '') || '🎟️'}</div>
-      <div class="cpb" data-act="cp-open" data-id="${c.id}"><b>${esc(c.name)}</b>${c.shop ? `<div class="sub">${esc(c.shop)}</div>` : ''}<div>${trash ? `<span class="sub">${used(c.used)}</span>` : cpDday(c)}</div></div>
+      <div class="cpb" data-act="cp-open" data-id="${c.id}"><b>${esc(c.name)}</b><div class="sub"><span class="tag">${cpWho(c) === 'all' ? '함께' : WHO[c.who]}</span> ${esc(c.shop || '')}</div><div>${trash ? `<span class="sub">${used(c.used)}</span>` : cpDday(c)}</div></div>
       ${trash ? `<button class="fit" data-act="cp-back" data-id="${c.id}">되돌리기</button>` : `<button class="fit pri" data-act="cp-use" data-id="${c.id}">사용하기</button>`}</div>`).join('') || `<div class="sub" style="padding:14px 0;text-align:center">${trash ? '휴지통이 비어 있습니다' : '쿠폰이 없습니다. 기프티콘 사진을 넣어 두세요.'}</div>`}</div></div>`;
 }
 function couponModal() {
@@ -983,6 +986,7 @@ function couponModal() {
   modal(`<h2>${isNew ? '쿠폰 추가' : '쿠폰 수정'}</h2>
     <div class="cpimg">${has ? `<img ${draftImg === undefined ? `data-cp="${c.id}"` : ''} alt="쿠폰 사진" ${src ? `src="${src}"` : 'hidden'}>` : '<div class="sub">사진 없음</div>'}</div>
     <div class="row"><button data-act="cp-pick">📷 사진 ${has ? '바꾸기' : '넣기'}</button>${has ? '<button class="fit" data-act="cp-unpick">사진 빼기</button>' : ''}</div>
+    <div class="who in"><span class="sub">누구 쿠폰</span>${whoChips(cpWho(c), 'cp-who')}</div>
     <label>이름</label><input id="cpName" value="${esc(c.name)}" placeholder="예: 아메리카노 Tall">
     <div class="row"><div><label>사용처</label><input id="cpShop" value="${esc(c.shop)}" placeholder="예: 스타벅스"></div><div><label>유효기간</label><input type="date" id="cpExp" value="${esc(c.exp)}"></div></div>
     <label>쿠폰 번호 (선택)</label><input id="cpCode" value="${esc(c.code)}" autocapitalize="off" autocomplete="off">
@@ -999,8 +1003,9 @@ function cpRemove(ids) {
 const cpById = id => (S.coupons || []).find(c => c.id === id);
 const COUPON_ACT = {
   'cp-tab': id => { ui.cpTab = id; },
-  'cp-new': () => { draftImg = undefined; return openDraft('coupon', { id: uid() + uid(), name: '', shop: '', exp: '', code: '', memo: '', img: 0, used: 0, at: Date.now() }, couponModal); },
+  'cp-new': () => { draftImg = undefined; return openDraft('coupon', { id: uid() + uid(), who: memoWho(), name: '', shop: '', exp: '', code: '', memo: '', img: 0, used: 0, at: Date.now() }, couponModal); },
   'cp-edit': id => { draftImg = undefined; return openDraft('coupon', { ...cpById(id) }, couponModal); },
+  'cp-who': id => { syncCp(); draft.who = id; couponModal(); return false; },
   'cp-pick': () => { syncCp(); pickImage(d => { if (draftKind !== 'coupon') return; draftImg = d; couponModal(); }); return false; },
   'cp-unpick': () => { syncCp(); draftImg = ''; couponModal(); return false; },
   'cp-save': () => {
@@ -1020,7 +1025,7 @@ const COUPON_ACT = {
   'cp-del': () => { if (!confirm(`'${draft.name}' 쿠폰을 완전히 삭제할까요? 되돌릴 수 없습니다.`)) return false; cpRemove([draft.id]); closeModal(); },
   'cp-open': id => {
     const c = cpById(id); if (!c) return false;
-    modal(`<h2>${esc(c.name)}</h2><div class="sub">${esc(c.shop || '')}${c.shop ? ' · ' : ''}${c.used ? '사용한 쿠폰' : cpDday(c)}</div>
+    modal(`<h2>${esc(c.name)}</h2><div class="sub"><span class="tag">${cpWho(c) === 'all' ? '함께' : WHO[c.who]}</span> ${esc(c.shop || '')}${c.shop ? ' · ' : ''}${c.used ? '사용한 쿠폰' : cpDday(c)}</div>
       ${c.img ? `<div class="cpimg big">${cpPic(c, '')}</div>` : ''}
       ${c.code ? `<div class="cpcode">${esc(c.code)}</div>` : ''}${c.memo ? `<div style="margin-top:8px">${esc(c.memo)}</div>` : ''}
       <div class="row" style="margin-top:16px"><button data-act="close">닫기</button><button data-act="cp-edit" data-id="${c.id}">수정</button>${c.used ? `<button class="pri" data-act="cp-back" data-id="${c.id}">되돌리기</button>` : `<button class="pri" data-act="cp-use" data-id="${c.id}">사용하기</button>`}</div>`);
