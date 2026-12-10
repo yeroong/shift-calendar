@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-10'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-11'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -265,11 +265,25 @@ function badge(id, quiet) {
   if (!t) return quiet ? '' : '<span class="badge none">-</span>';
   return t.plain ? `<span class="badge plain" style="color:${esc(t.color)}">${esc(t.short)}</span>` : `<span class="badge" style="background:${esc(t.color)};color:${textOn(t.color)}">${esc(t.short)}</span>`;
 }
+const SUBS = ['memos', 'coupon', 'list', 'note'], VIEWS = { cal: 1, now: 1, alarm: 1, set: 1, memos: 1, coupon: 1, list: 1, note: 1 }, seen = { tab: '', key: '', ready: false };
+// 줄이 접히며 사라진 뒤에 실제로 지운다
+function fxOut(el, done) {
+  if (!el || matchMedia('(prefers-reduced-motion:reduce)').matches) { done(); render(); return; }
+  el.style.height = el.offsetHeight + 'px'; void el.offsetHeight; el.classList.add('fx-out'); el.style.height = '0px';
+  setTimeout(() => { done(); render(); }, 230);
+}
 function render() {
   const r = document.documentElement, st = S.settings;
   r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15); r.style.setProperty('--ts', TS[st.textSize] || TS[2]);
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && ['rep', 'memos', 'coupon', 'list', 'note'].includes(ui.tab))));
-  $('#app').innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote })[ui.tab]();
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && ['memos', 'coupon', 'list', 'note'].includes(ui.tab))));
+  if (!VIEWS[ui.tab]) ui.tab = 'cal';
+  const app = $('#app'), key = [ui.who, ui.liTab, ui.cpTab].join('|'), sub = t => SUBS.includes(t);
+  const fx = ui.tab !== seen.tab ? (sub(ui.tab) && !sub(seen.tab) ? 'fx-r' : sub(seen.tab) && ui.tab === 'cal' ? 'fx-l' : 'fx-up') : key !== seen.key && ui.tab !== 'cal' ? 'fx-fade' : '';
+  seen.tab = ui.tab; seen.key = key;
+  app.innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote })[ui.tab]();
+  app.classList.remove('fx-r', 'fx-l', 'fx-up', 'fx-fade');
+  if (fx && seen.ready) { void app.offsetWidth; app.classList.add(fx); }
+  seen.ready = true; ui.fx = null;
   const pg = $('#pager'); if (pg) { pg.style.transition = 'none'; pg.style.height = $('#grid').offsetHeight + 'px'; }
   fitDayList();
   const d = $('#dlg');
@@ -335,8 +349,7 @@ function viewCal() {
     <div class="title" data-act="today" title="오늘로 이동">${ui.y}. ${ui.m + 1}</div>
     <button class="ghost" data-act="month" data-id="-1" aria-label="이전 달">‹</button><button class="ghost" data-act="month" data-id="1" aria-label="다음 달">›</button>
     <button class="ghost" data-act="tab" data-id="memos" aria-label="메모 모아보기" title="메모 모아보기">📄</button>
-    <button class="ghost" data-act="share-open" aria-label="함께 보기 · 공유" title="함께 보기 · 공유">🔗</button>
-    <button class="ghost" data-act="tab" data-id="rep" aria-label="보고서" title="보고서">📊</button></div>
+    <button class="ghost" data-act="share-open" aria-label="함께 보기 · 공유" title="함께 보기 · 공유">🔗</button></div>
   <div class="who">${[['all', '함께'], ['tw', '태원'], ['yr', '예린']].map(([k, n]) => `<button class="${ui.who === k ? 'on' : ''}" data-act="who" data-id="${k}">${n}</button>`).join('')}${syBadge()}</div>
   <div class="grid">${dow}</div>
   <div id="pager" class="${ui.split ? 'fx' : ''}" style="--p:${ui.split ? 1 : 0}"><div id="track">${P(-1)}${P(0)}${P(1)}</div></div>
@@ -406,41 +419,6 @@ function viewAlarm() {
     <button style="margin-top:8px" data-act="alarm-test">테스트 알림 보내기</button></div>
   <div class="card"><div class="list">${S.alarms.map(a => `<div><input type="checkbox" class="fit" data-ch="alarm-on" data-id="${a.id}" ${a.on ? 'checked' : ''} aria-label="알람 켜기">
     <span class="grow" data-act="alarm-edit" data-id="${a.id}" style="cursor:pointer"><b style="font-size:calc(20px*var(--ts))">${esc(a.time)}</b> ${esc(a.memo || '')}<div class="sub">${esc(alarmDesc(a))}</div></span></div>`).join('') || '<div class="sub">근무별 알람을 추가해 보세요. 예: 주간 근무 날 05:30, 야간 근무 전날 21:00</div>'}</div></div>`;
-}
-function viewRep() {
-  const cal = curCal(), dates = periodDates(ui.y, ui.m), r = stats(cal, dates), ws = S.settings.weekStart, f = d => `${d.getMonth() + 1}/${d.getDate()}`;
-  const dl = arr => arr.map(d => `<span style="${d.getDay() === 0 || holidayName(d) ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''}">${d.getDate()}(${DOW[d.getDay()]})</span>`).join(', ');
-  let body = '';
-  if (ui.repTab === 'pay') ui.repTab = 'work';
-  if (ui.repTab === 'work') {
-    let weeks = '', n = 0;
-    for (let s = addDays(dates[0], -((dates[0].getDay() - ws + 7) % 7)); s <= dates[dates.length - 1]; s = addDays(s, 7)) {
-      const wk = Array.from({ length: 7 }, (_, i) => addDays(s, i)), w = stats(cal, wk), tot = w.work + w.ot;
-      weeks += `<tr><td class="l">${++n}주차 <span class="sub">${f(s)}~${f(wk[6])}</span></td><td>${w.days}일</td><td class="r ${tot > 52 ? 'over' : ''}">${hrs(tot)}${tot > 52 ? ' ⚠' : ''}</td></tr>`;
-    }
-    body = `<div class="card"><div class="kpi"><div><span class="sub">근무일</span><b>${r.days}일</b></div><div><span class="sub">총 근무시간</span><b>${hrs(r.work + r.ot)}</b></div>
-      <div><span class="sub">야간(22~06시)</span><b>${hrs(r.night)}</b></div><div><span class="sub">공휴일 근무</span><b>${hrs(r.hol)}</b></div></div></div>
-      <div class="card"><h2>주간 근무시간</h2><table>${weeks}</table><div class="sub" style="margin-top:6px">주 52시간을 넘으면 빨간색으로 표시됩니다.</div></div>
-      <div class="card"><h2>근무일</h2>${S.types.filter(t => r.counts[t.id]).map(t => `<div style="margin-bottom:10px">${badge(t.id)} <b>${r.counts[t.id]}일</b><div class="sub" style="font-size:calc(13px*var(--ts))">${dl(r.dates[t.id])}</div></div>`).join('') || '<div class="sub">근무가 없습니다</div>'}</div>`;
-  } else if (ui.repTab === 'pay') {
-    body = `<div class="card"><h2>예상 급여 (세전)</h2><table>
-      <tr><td class="l">근무 시급 (${hrs(r.work + r.leaveH)})</td><td class="r">${won(r.base)}</td></tr>
-      <tr><td class="l">오버타임 (${hrs(r.ot)})</td><td class="r">${won(r.otPay)}</td></tr>
-      <tr><td class="l">야간가산 (+${S.settings.nightRate}, ${hrs(r.night)})</td><td class="r">${won(r.nightPay)}</td></tr>
-      <tr><td class="l">휴일가산 (+${S.settings.holRate}, ${hrs(r.hol)})</td><td class="r">${won(r.holPay)}</td></tr>
-      <tr><td class="l">근무별 수당·일당</td><td class="r">${won(r.fixed)}</td></tr>
-      <tr><td class="l">날짜별 추가 급여</td><td class="r">${won(r.extra)}</td></tr>
-      <tr><td class="l">월 고정수당</td><td class="r">${won(r.allowance)}</td></tr>
-      <tr><th class="l">합계</th><th class="r">${won(r.total)}</th></tr></table>
-      <div class="sub" style="margin-top:6px">급여일 매월 ${S.settings.payday}일 · 시급과 가산율은 설정에서 바꿉니다. 실제 급여와 다를 수 있습니다.</div></div>`;
-  } else {
-    const yearUsed = Object.entries(D(cal.id)).filter(([k, v]) => k.startsWith(ui.y + '-') && v.leave).reduce((a, [, v]) => a + (+(S.leaveTypes.find(x => x.id === v.leave) || {}).days || 0), 0);
-    body = `<div class="card"><h2>${ui.y}년 연차</h2><div class="kpi"><div><span class="sub">총 연차</span><b>${S.settings.leaveTotal}일</b></div><div><span class="sub">사용</span><b>${yearUsed}일</b></div><div><span class="sub">잔여</span><b>${S.settings.leaveTotal - yearUsed}일</b></div><div><span class="sub">이번 기간 사용</span><b>${r.leaveDays}일</b></div></div></div>
-      <div class="card"><h2>근태 내역</h2>${S.leaveTypes.filter(x => r.leaves[x.id]).map(x => `<div style="margin-bottom:10px"><b>${esc(x.name)}</b> ${r.leaves[x.id].length}회<div class="sub" style="font-size:calc(13px*var(--ts))">${dl(r.leaves[x.id])}</div></div>`).join('') || '<div class="sub">이번 기간에 기록된 근태가 없습니다</div>'}</div>`;
-  }
-  return `${backBar('보고서')}${monthNav()}
-  <div class="card"><div class="row"><span class="sub">${f(dates[0])} ~ ${f(dates[dates.length - 1])}</span></div>
-    <div class="subtabs" style="margin-bottom:0">${[['work', '이달 근무'], ['leave', '근태']].map(([k, n]) => `<button class="${ui.repTab === k ? 'on' : ''}" data-act="rep-tab" data-id="${k}">${n}</button>`).join('')}</div></div>${body}`;
 }
 function viewMemos() {
   const labels = [...new Set(S.memos.map(m => m.label).filter(Boolean))], q = ui.q.trim().toLowerCase();
@@ -1096,7 +1074,7 @@ function viewList() {
   const groups = {};
   for (const x of liShown().sort((a, b) => a.at - b.at)) (groups[ymd(new Date(x.at || Date.now()))] = groups[ymd(new Date(x.at || Date.now()))] || []).push(x);
   const tds = ymd(new Date()), head = ds => { const d = parse(ds); return `${d.getMonth() + 1}. ${d.getDate()}. (${DOW[d.getDay()]})${ds === tds ? ' · 오늘' : ''}`; };
-  const row = x => `<div class="li ${x.done ? 'done' : ''}"><input type="checkbox" class="fit" data-ch="li-done" data-id="${x.id}" ${x.done ? 'checked' : ''} aria-label="완료"><span class="grow" data-act="li-edit" data-id="${x.id}">${esc(x.text)}</span><span class="tag fit">${x.who === 'all' ? '함께' : WHO[x.who]}</span><button class="ghost fit libin" data-act="li-bin" data-id="${x.id}" aria-label="지우기" title="지우기">🗑️</button></div>`;
+  const row = x => `<div class="li ${x.done ? 'done' : ''} ${ui.fx === x.id ? 'fx-new' : ''}"><input type="checkbox" class="fit" data-ch="li-done" data-id="${x.id}" ${x.done ? 'checked' : ''} aria-label="완료"><span class="grow" data-act="li-edit" data-id="${x.id}">${esc(x.text)}</span><span class="tag fit">${x.who === 'all' ? '함께' : WHO[x.who]}</span><button class="ghost fit libin" data-act="li-bin" data-id="${x.id}" aria-label="지우기" title="지우기">🗑️</button></div>`;
   const body = Object.keys(groups).sort().reverse().map(ds => `<h3 class="lih">${head(ds)}</h3><div class="lis">${groups[ds].map(row).join('')}</div>`).join('');
   return `${backBar('장보기 · 할 일')}
   <div class="who">${whoChips(ui.who, 'who')}</div>
@@ -1109,7 +1087,8 @@ const LIST_ACT = {
   'li-add': () => {
     const el = $('#liText'), text = el.value.trim();
     if (!text) { el.focus(); return false; }
-    (S.items = S.items || []).push({ id: uid() + uid(), list: ui.liTab === 'todo' ? 'todo' : 'shop', who: ui.who, text, done: 0, at: Date.now() });
+    const nid = uid() + uid(); ui.fx = nid;
+    (S.items = S.items || []).push({ id: nid, list: ui.liTab === 'todo' ? 'todo' : 'shop', who: ui.who, text, done: 0, at: Date.now() });
     save(); render(); $('#liText').focus(); return false;
   },
   'li-edit': id => {
@@ -1128,7 +1107,7 @@ const LIST_ACT = {
     closeModal();
   },
   'li-del': () => { S.items = (S.items || []).filter(i => i.id !== draft.id); save(); closeModal(); },
-  'li-bin': id => { S.items = (S.items || []).filter(i => i.id !== id); save(); },
+  'li-bin': id => { const el = document.querySelector(`.li [data-act="li-bin"][data-id="${id}"]`); fxOut(el && el.closest('.li'), () => { S.items = (S.items || []).filter(i => i.id !== id); save(); }); return false; },
 };
 const COUPON_ACT = {
   'cp-tab': id => { ui.cpTab = id; },
@@ -1165,8 +1144,8 @@ const COUPON_ACT = {
       <div class="row" style="margin-top:16px"><button data-act="close">닫기</button><button data-act="cp-edit" data-id="${c.id}">수정</button>${c.used ? `<button class="pri" data-act="cp-back" data-id="${c.id}">되돌리기</button>` : `<button class="pri" data-act="cp-use" data-id="${c.id}">사용하기</button>`}</div>`);
     return false;
   },
-  'cp-use': id => { const c = cpById(id); if (!c) return false; c.used = Date.now(); save(); if ($('#dlg').open) closeModal(); toast('사용 처리해 휴지통으로 옮겼습니다'); },
-  'cp-back': id => { const c = cpById(id); if (!c) return false; c.used = 0; save(); if ($('#dlg').open) closeModal(); toast('사용 가능으로 되돌렸습니다'); },
+  'cp-use': id => { const c = cpById(id); if (!c) return false; if ($('#dlg').open) closeModal(); const el = document.querySelector(`#app .cp [data-act="cp-use"][data-id="${id}"]`); fxOut(el && el.closest('.cp'), () => { c.used = Date.now(); save(); toast('사용 처리해 휴지통으로 옮겼습니다'); }); return false; },
+  'cp-back': id => { const c = cpById(id); if (!c) return false; if ($('#dlg').open) closeModal(); const el = document.querySelector(`#app .cp [data-act="cp-back"][data-id="${id}"]`); fxOut(el && el.closest('.cp'), () => { c.used = 0; save(); toast('사용 가능으로 되돌렸습니다'); }); return false; },
   'cp-empty': () => {
     const ids = (S.coupons || []).filter(c => c.used).map(c => c.id);
     if (!ids.length || !confirm(`휴지통의 쿠폰 ${ids.length}장을 완전히 삭제할까요? 되돌릴 수 없습니다.`)) return false;
@@ -1218,7 +1197,6 @@ const ACT = {
   'goto-day': id => { goto(parse(id)); ui.tab = 'cal'; ui.dayTab = 'memo'; ui.sheet = true; },
   'day-tab': id => { ui.dayTab = id; },
   split: () => { fold(ui.split ? 0 : 1); return false; },
-  'rep-tab': id => { ui.repTab = id; },
   'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; ui.split = false; ui.tab = 'cal'; closeModal(); },
   'menu-open': () => {
     const nCp = (S.coupons || []).filter(c => !c.used).length, nSoon = cpSoon().length, nLi = (S.items || []).filter(x => !x.done).length;
@@ -1378,7 +1356,7 @@ const CH = {
   ot: el => { const d = dayData(); d.ot = d.ot || {}; const v = Math.max(0, +el.value || 0); if (v) d.ot[el.dataset.id] = v; else delete d.ot[el.dataset.id]; cleanDay(); save(); },
   monthMemo: el => { const k = `${ui.y}-${pad(ui.m + 1)}`; if (el.value.trim()) S.monthMemo[k] = el.value; else delete S.monthMemo[k]; save(); return false; },
   todo: el => { const m = S.memos.find(x => x.id === el.dataset.id); m.done = m.done || {}; if (el.checked) m.done[el.dataset.x] = true; else delete m.done[el.dataset.x]; save(); },
-  'li-done': el => { const x = (S.items || []).find(i => i.id === el.dataset.id); if (x) { x.done = el.checked ? Date.now() : 0; save(); } },
+  'li-done': el => { const x = (S.items || []).find(i => i.id === el.dataset.id); if (x) { x.done = el.checked ? Date.now() : 0; ui.fx = x.id; save(); } },
   'alarm-on': el => { S.alarms.find(a => a.id === el.dataset.id).on = el.checked; save(); },
   'memo-rep': el => { syncMemo(); draft.repeat.kind = el.value; memoModal(); return false; },
   set: el => {
