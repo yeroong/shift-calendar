@@ -224,3 +224,10 @@ html{overscroll-behavior-y:contain}
 .lih{margin:14px 0 2px;font-size:calc(12px*var(--ts));color:var(--sub);font-weight:500}
 .libin{padding:2px 4px;font-size:calc(15px*var(--ts));opacity:.75}
 .li .grow{flex:1;min-width:0}
+
+/* ===== 공용 메모장 ===== */
+.nt{padding:11px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.nt:last-child{border-bottom:0}
+.nt b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ntp{color:var(--sub);font-size:calc(12.5px*var(--ts));margin:3px 0 4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere}
+.nt .sub{font-size:calc(11px*var(--ts))}

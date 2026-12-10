@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-9'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-10'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -62,6 +62,7 @@ function defaults() {
     leaveTypes: [{ id: 'L1', name: '연차', days: 1, paid: true }, { id: 'L2', name: '반차', days: 0.5, paid: true }, { id: 'L3', name: '병가', days: 0, paid: false }],
     otTypes: [{ id: 'ot1', name: '오버타임 1', rate: 1.5 }, { id: 'ot2', name: '오버타임 2', rate: 2 }],
     items: [],       // 장보기·할 일: { id,list(shop|todo),who,text,done(끝낸 때, 아니면 0),at }
+    notes: [],       // 공용 메모장: { id,who,title,body,pin,at,upd }
     coupons: [],     // { id,name,shop,exp,code,memo,img(사진 판 번호, 없으면 0),used(사용한 때, 아니면 0),at }
     settings: {
       weekStart: 0, lunar: true, lunarAlways: false, holidays: true, theme: 'auto', firstTab: 'cal', sixWeeks: false, showPayday: true, showMonthMemo: true,
@@ -267,8 +268,8 @@ function badge(id, quiet) {
 function render() {
   const r = document.documentElement, st = S.settings;
   r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15); r.style.setProperty('--ts', TS[st.textSize] || TS[2]);
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && ['rep', 'memos', 'coupon', 'list'].includes(ui.tab))));
-  $('#app').innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos, coupon: viewCoupon, list: viewList })[ui.tab]();
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && ['rep', 'memos', 'coupon', 'list', 'note'].includes(ui.tab))));
+  $('#app').innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote })[ui.tab]();
   const pg = $('#pager'); if (pg) { pg.style.transition = 'none'; pg.style.height = $('#grid').offsetHeight + 'px'; }
   fitDayList();
   const d = $('#dlg');
@@ -715,6 +716,7 @@ function flatOf(s) {
   put('lt', s.leaveTypes); put('ot', s.otTypes);
   (s.coupons || []).forEach(c => put('k_' + c.id, c));
   (s.items || []).forEach(x => put('i_' + x.id, x));
+  (s.notes || []).forEach(x => put('n_' + x.id, x));
   return f;
 }
 const saveMeta = () => { try { localStorage.setItem(MKEY, JSON.stringify(meta)); } catch (e) { /* 저장 공간 부족 */ } };
@@ -756,6 +758,15 @@ function applyKey(k, v) {
       if (!/^#[0-9a-f]{6}$/i.test(m.color)) m.color = COLORS[0];
       if (!isObj(m.repeat)) m.repeat = { kind: 'none', ids: [], dows: [] };
       if (i >= 0) S.memos[i] = m; else S.memos.push(m);
+    }
+  }
+  else if (h === 'n') {
+    S.notes = S.notes || [];
+    const id = k.slice(2), i = S.notes.findIndex(x => x.id === id);
+    if (gone) { if (i >= 0) S.notes.splice(i, 1); }
+    else if (isObj(v) && v.id === id && isStr(v.title) && isStr(v.body)) {
+      const x = { id, who: WHO[v.who] ? v.who : 'all', title: v.title.slice(0, 100), body: v.body.slice(0, 20000), pin: !!v.pin, at: +v.at || 0, upd: +v.upd || 0 };
+      if (i >= 0) S.notes[i] = x; else S.notes.push(x);
     }
   }
   else if (h === 'i') {
@@ -1040,6 +1051,43 @@ function cpRemove(ids) {
   save();
 }
 const cpById = id => (S.coupons || []).find(c => c.id === id);
+/* ===== 공용 메모장 ===== */
+function viewNote() {
+  const q = (ui.nq || '').trim().toLowerCase();
+  const list = (S.notes || []).filter(x => (ui.who === 'all' || x.who === 'all' || x.who === ui.who) && (!q || (x.title + '\n' + x.body).toLowerCase().includes(q)))
+    .sort((a, b) => (b.pin - a.pin) || (b.upd - a.upd));
+  const day = t => { const d = new Date(t); return `${d.getFullYear() % 100}.${d.getMonth() + 1}.${d.getDate()}`; };
+  return `${backBar('메모장')}
+  <div class="who">${whoChips(ui.who, 'who')}</div>
+  <div class="card"><div class="row"><input data-ch="nq" value="${esc(ui.nq || '')}" placeholder="메모 검색"><button class="fit pri" data-act="note-new">+ 새 메모</button></div>
+    <div class="nts">${list.map(x => `<div class="nt" data-act="note-edit" data-id="${x.id}"><b>${x.pin ? '📌 ' : ''}${esc(x.title || x.body.split('\n')[0] || '제목 없음')}</b>
+      <div class="ntp">${esc(x.body.slice(0, 120))}</div><div class="sub"><span class="tag">${x.who === 'all' ? '함께' : WHO[x.who]}</span> ${day(x.upd || x.at)}</div></div>`).join('') || `<div class="sub" style="padding:14px 0;text-align:center">${q ? '찾는 메모가 없습니다' : '메모가 없습니다. 둘 다 가끔 찾는 것들을 적어 두세요.'}</div>`}</div></div>`;
+}
+function noteModal() {
+  const x = draft, isNew = !(S.notes || []).some(n => n.id === x.id);
+  modal(`<h2>${isNew ? '새 메모' : '메모'}</h2>
+    <input id="ntTitle" maxlength="100" value="${esc(x.title)}" placeholder="제목 (예: 집 와이파이)">
+    <textarea id="ntBody" style="min-height:180px;margin-top:8px" placeholder="내용">${esc(x.body)}</textarea>
+    <div class="who in"><span class="sub">누구 메모</span>${whoChips(x.who, 'note-who')}</div>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" id="ntPin" ${x.pin ? 'checked' : ''}>맨 위에 고정</label>
+    <div class="row" style="margin-top:16px">${!isNew ? '<button class="danger fit" data-act="note-del">삭제</button>' : ''}<button class="fit" data-act="copy" data-id="ntBody">복사</button><button data-act="close">취소</button><button class="pri" data-act="note-save">저장</button></div>`);
+}
+function syncNote() { Object.assign(draft, { title: $('#ntTitle').value.trim(), body: $('#ntBody').value, pin: $('#ntPin').checked }); }
+const NOTE_ACT = {
+  'note-new': () => openDraft('note', { id: uid() + uid(), who: ui.who, title: '', body: '', pin: false, at: Date.now(), upd: Date.now() }, noteModal),
+  'note-edit': id => { const x = (S.notes || []).find(n => n.id === id); return x ? openDraft('note', { ...x }, noteModal) : false; },
+  'note-who': id => { syncNote(); draft.who = id; noteModal(); return false; },
+  'note-save': () => {
+    syncNote();
+    if (!draft.title && !draft.body.trim()) { toast('내용을 입력하세요'); return false; }
+    S.notes = S.notes || [];
+    const i = S.notes.findIndex(n => n.id === draft.id), old = S.notes[i];
+    if (!old || old.title !== draft.title || old.body !== draft.body) draft.upd = Date.now();
+    if (i >= 0) S.notes[i] = draft; else S.notes.push(draft);
+    save(); closeModal();
+  },
+  'note-del': () => { if (!confirm('이 메모를 삭제할까요? 되돌릴 수 없습니다.')) return false; S.notes = S.notes.filter(n => n.id !== draft.id); save(); closeModal(); },
+};
 /* ===== 장보기 · 할 일 ===== */
 const liShown = () => (S.items || []).filter(x => x.list === (ui.liTab === 'todo' ? 'todo' : 'shop') && (ui.who === 'all' || x.who === 'all' || x.who === ui.who));
 function viewList() {
@@ -1180,6 +1228,7 @@ const ACT = {
         <div data-act="tab" data-id="cal"><span class="fit">🗓️</span><span class="grow"><b>근무 캘린더</b></span></div>
         <div data-act="tab" data-id="coupon"><span class="fit">🎟️</span><span class="grow"><b>쿠폰함</b><div class="sub">${nSoon ? `<span style="color:var(--red)">3일 안 만료 ${nSoon}장</span>` : '기프티콘·쿠폰 보관'}</div></span><span class="sub fit">${nCp ? nCp + '장' : ''}</span></div>
         <div data-act="tab" data-id="list"><span class="fit">🛒</span><span class="grow"><b>장보기 · 할 일</b><div class="sub">같이 보는 체크 목록</div></span><span class="sub fit">${nLi ? nLi + '개' : ''}</span></div>
+        <div data-act="tab" data-id="note"><span class="fit">📝</span><span class="grow"><b>메모장</b><div class="sub">둘이 같이 보는 메모</div></span><span class="sub fit">${(S.notes || []).length ? S.notes.length + '개' : ''}</span></div>
       </div>
       <button style="width:100%;margin-top:12px" data-act="close">닫기</button>`);
     return false;
@@ -1318,11 +1367,13 @@ const ACT = {
   ...SYNC_ACT,
   ...COUPON_ACT,
   ...LIST_ACT,
+  ...NOTE_ACT,
 };
 const CH = {
   ed: el => { ui.ed = el.value; if (ui.who !== 'all') { ui.who = el.value; S.settings.view = el.value; store(); } },
   mine: el => { S.settings.mine = el.value; ui.ed = ''; store(); },
   q: el => { ui.q = el.value; },
+  nq: el => { ui.nq = el.value; },
   label: el => { ui.label = el.value; },
   ot: el => { const d = dayData(); d.ot = d.ot || {}; const v = Math.max(0, +el.value || 0); if (v) d.ot[el.dataset.id] = v; else delete d.ot[el.dataset.id]; cleanDay(); save(); },
   monthMemo: el => { const k = `${ui.y}-${pad(ui.m + 1)}`; if (el.value.trim()) S.monthMemo[k] = el.value; else delete S.monthMemo[k]; save(); return false; },
