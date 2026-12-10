@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-21'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-22'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -287,6 +287,7 @@ function render() {
   if (fx && seen.ready) { void app.offsetWidth; app.classList.add(fx); }
   seen.ready = true; ui.fx = null;
   const pg = $('#pager'); if (pg) { pg.style.transition = 'none'; pg.style.height = $('#grid').offsetHeight + 'px'; }
+  const mp = $('#mpager'); if (mp) { mp.style.transition = 'none'; mp.style.height = $('#mtrack').children[1].offsetHeight + 'px'; }
   fitDayList();
   const d = $('#dlg');
   if (ui.sheet && ui.tab === 'cal' && !ui.edit) { modal(dayPanel(curCal()) + '<button style="width:100%;margin-top:10px" data-act="close">닫기</button>'); modalKind = 'sheet'; d.classList.add('sheet'); }
@@ -748,7 +749,7 @@ function applyKey(k, v) {
     if (gone) { if (i >= 0) S.meals.splice(i, 1); delete cpImg[id]; idbDo('readwrite', st => st.delete(id)).catch(() => {}); }
     else if (isObj(v) && v.id === id && isDate(v.date) && (isStr(v.text) || isStr(v.name))) {
       // text 가 없으면 아직 예전 버전인 폰이 올린 기록: 받아 두었다가 한 줄 메모로 합친다
-      const x = isStr(v.text) ? { id, date: v.date, text: v.text.slice(0, 300), img: +v.img || 0, at: +v.at || 0, who: 'all' }
+      const x = isStr(v.text) ? { id, date: v.date, text: v.text.slice(0, 300), img: +v.img || 0, at: +v.at || 0, who: 'all', ...(v.top ? { top: 1 } : {}) }
         : { id, date: v.date, meal: isStr(v.meal) ? v.meal : 'd', name: v.name.slice(0, 100), img: +v.img || 0, at: +v.at || 0 };
       if (!isStr(v.text)) mealDirty = true;
       if (i >= 0) S.meals[i] = x; else S.meals.push(x);
@@ -963,19 +964,24 @@ async function flushImgs() {
   } catch (e) { /* 다음 저장이나 연결 때 다시 */ }
   flushing = false;
 }
-function pickImage(cb) {
-  const f = $('#file'); f.accept = 'image/*'; f.value = '';
+function pickImage(cb, multi) {
+  const f = $('#file'); f.accept = 'image/*'; f.multiple = !!multi; f.value = '';
   f.onchange = () => {
-    const file = f.files[0]; if (!file) return;
-    const u = URL.createObjectURL(file), im = new Image();
-    im.onload = () => {
-      const k = Math.min(1, 1100 / Math.max(im.width, im.height)), c = document.createElement('canvas');
-      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
-      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(u); cb(c.toDataURL('image/jpeg', .8), im);
+    const files = [...f.files].slice(0, multi ? 12 : 1), n = files.length; if (!n) return;
+    if (f.files.length > n && multi) toast('한 번에 12장까지 올립니다');
+    const next = i => {
+      if (i >= n) return;
+      const u = URL.createObjectURL(files[i]), im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, 1100 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+        c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(u); cb(c.toDataURL('image/jpeg', .8), im, i, n); next(i + 1);
+      };
+      im.onerror = () => { URL.revokeObjectURL(u); toast('사진을 읽지 못했습니다'); next(i + 1); };
+      im.src = u;
     };
-    im.onerror = () => { URL.revokeObjectURL(u); toast('사진을 읽지 못했습니다'); };
-    im.src = u;
+    next(0);
   };
   f.click();
 }
@@ -1064,6 +1070,7 @@ const mcat = id => MCAT.find(c => c[0] === id) || MCAT[MCAT.length - 1];
 const mealGuess = name => (MKW.find(([, ws]) => ws.some(w => name.includes(w))) || ['etc'])[0];
 const dishes = t => String(t).split(/[,，、·\/]+/).map(x => x.trim()).filter(Boolean);
 const mealsAll = () => (S.meals || []).filter(x => isStr(x.text));
+const mealTop = ms => ms.find(x => x.img && x.top) || ms.find(x => x.img);
 const mealsOn = ds => mealsAll().filter(x => x.date === ds).sort((a, b) => a.at - b.at);
 const md = ds => { const d = parse(ds); return `${d.getMonth() + 1}.${d.getDate()}`; };
 let mealDirty = true;
@@ -1103,28 +1110,33 @@ function viewMenu() {
     const list = mealsAll().filter(x => x.img && x.date.startsWith(mk)).sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
     return `${monthNav()}${tabs}${list.length ? `<div class="alb">${list.map(x => `<div class="al" data-act="meal-edit" data-id="${x.id}">${pic(x, 'alp')}<div class="alc"><b>${md(x.date)}</b>${x.text ? ' ' + esc(x.text) : ''}</div></div>`).join('')}</div>` : '<div class="sub" style="padding:14px 0;text-align:center">이 달에 올린 사진이 없습니다</div>'}</div>`;
   }
-  const first = new Date(ui.y, ui.m, 1), blanks = (first.getDay() - ws + 7) % 7;
   const dow = Array.from({ length: 7 }, (_, i) => { const w = (i + ws) % 7; return `<div class="dow" style="${w === 0 ? 'color:var(--red)' : w === 6 ? 'color:var(--blue)' : ''}">${DOW[w]}</div>`; }).join('');
-  const cells = monthDates(ui.y, ui.m).map(d => {
-    const ds = ymd(d), ms = mealsOn(ds), ph = ms.find(x => x.img), nph = ms.filter(x => x.img).length, red = d.getDay() === 0 || (S.settings.holidays && holidayName(d));
-    return `<div class="mc ${ph ? 'ph' : ''} ${ds === ui.sel ? 'sel' : ''} ${ds === tds ? 'tdy' : ''}" data-act="meal-pick" data-id="${ds}">${ph ? pic(ph, 'mcp') : ''}<div class="n" style="${red ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''}">${d.getDate()}</div>${ph && nph > 1 ? `<span class="mcn">${nph}</span>` : ''}${!ph && ms.length ? `<div class="mt">${esc(ms.map(x => x.text).join(', '))}</div>` : ''}</div>`;
-  }).join('');
+  const G = off => {
+    const first = new Date(ui.y, ui.m + off, 1), blanks = (first.getDay() - ws + 7) % 7;
+    return `<div class="mg">${dow}${'<div></div>'.repeat(blanks)}${monthDates(first.getFullYear(), first.getMonth()).map(d => {
+      const ds = ymd(d), ms = mealsOn(ds), ph = mealTop(ms), nph = ms.filter(x => x.img).length, red = d.getDay() === 0 || (S.settings.holidays && holidayName(d));
+      return `<div class="mc ${ph ? 'ph' : ''} ${ds === ui.sel ? 'sel' : ''} ${ds === tds ? 'tdy' : ''}" data-act="meal-pick" data-id="${ds}">${ph ? pic(ph, 'mcp') : ''}<div class="n" style="${red ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''}">${d.getDate()}</div>${ph && nph > 1 ? `<span class="mcn">${nph}</span>` : ''}${!ph && ms.length ? `<div class="mt">${esc(ms.map(x => x.text).join(', '))}</div>` : ''}</div>`;
+    }).join('')}</div>`;
+  };
+  const top = mealTop(mealsOn(ui.sel));
   const sd = parse(ui.sel), day = mealsOn(ui.sel), cnt = {};
   mealsAll().forEach(x => dishes(x.text).forEach(n => { cnt[n] = (cnt[n] || 0) + 1; }));
   const fav = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).slice(0, 8);
-  return `${monthNav()}${tabs}<div class="mg">${dow}${'<div></div>'.repeat(blanks)}${cells}</div></div>
+  return `${monthNav()}${tabs}<div id="mpager"><div id="mtrack">${G(-1)}${G(0)}${G(1)}</div></div></div>
   <div class="card mlcard"><h3 class="lih" style="margin:0 0 6px">${sd.getMonth() + 1}월 ${sd.getDate()}일 (${DOW[sd.getDay()]})${ui.sel === tds ? ' · 오늘' : ''}</h3>
     <button class="pri mcam" data-act="meal-cam">📷 사진 올리기</button>
-    <div class="mes ${day.length > 1 ? 'two' : ''}">${day.map(x => `<div class="me ${ui.fx === x.id ? 'fx-new' : ''}" data-act="meal-edit" data-id="${x.id}">${x.img ? pic(x, 'mep') : ''}<div class="met">${esc(x.text) || '<span class="sub">눌러서 메뉴 적기</span>'}</div></div>`).join('') || '<div class="sub" style="padding:4px 0 2px">아직 올린 사진이 없습니다</div>'}</div>
+    <div class="mes ${day.length > 1 ? 'two' : ''}">${day.map(x => `<div class="me ${ui.fx === x.id ? 'fx-new' : ''}" data-act="meal-edit" data-id="${x.id}">${x.img ? pic(x, 'mep') : ''}${day.filter(m => m.img).length > 1 && top && top.id === x.id ? '<span class="mstar">⭐ 대표</span>' : ''}<div class="met">${esc(x.text) || '<span class="sub">눌러서 메뉴 적기</span>'}</div></div>`).join('') || '<div class="sub" style="padding:4px 0 2px">아직 올린 사진이 없습니다</div>'}</div>
     <div class="row mlrow" style="margin-top:10px"><input id="mlText" maxlength="300" enterkeyhint="done" placeholder="사진 없이 메뉴만 적기 (예: 김치찌개, 알탕)"><button class="fit" data-act="meal-add">추가</button></div>
     ${fav.length ? `<div class="chips" style="margin-top:8px">${fav.map(k => `<button class="chip plain" data-act="meal-chip" data-id="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}
     <button class="ghost sub" style="margin-top:8px;padding-left:0" data-act="meal-bulk">여러 개 한꺼번에 넣기</button></div>`;
 }
 function mealModal() {
   const x = draft, src = draftImg === undefined ? (x.img ? cpSrc(x) : '') : draftImg, has = draftImg === undefined ? !!x.img : !!draftImg;
+  const dayPh = mealsOn(x.date).filter(m => m.img), nday = dayPh.length, isTop = (mealTop(dayPh) || {}).id === x.id;
   modal(`<h2>먹은 것</h2>
     <div class="cpimg big">${has ? `<img ${draftImg === undefined ? `data-cp="${x.id}"` : ''} alt="음식 사진" ${src ? `src="${src}"` : 'hidden'}>` : '<div class="sub">사진 없음</div>'}</div>
     <div class="row" style="margin-bottom:10px"><button data-act="meal-photo">📷 사진 ${has ? '바꾸기' : '넣기'}</button>${has ? '<button class="fit" data-act="meal-unphoto">사진 빼기</button>' : ''}</div>
+    ${draftImg === undefined && x.img && nday > 1 ? (isTop ? '<div class="sub" style="margin:-2px 0 10px">⭐ 이 날의 대표 사진입니다 (달력에 보이는 사진)</div>' : '<button style="width:100%;margin-bottom:10px" data-act="meal-top">⭐ 대표 사진으로 정하기</button>') : ''}
     <input id="meText" maxlength="300" value="${esc(x.text)}" placeholder="메뉴 (안 적어도 됩니다. 예: 김치찌개, 알탕)">
     <label>날짜</label><input type="date" id="meDate" value="${esc(x.date)}">
     <div class="row" style="margin-top:16px"><button class="danger fit" data-act="meal-del">삭제</button><button data-act="close">취소</button><button class="pri" data-act="meal-save">저장</button></div>`);
@@ -1151,12 +1163,18 @@ const MEAL_ACT = {
   'meal-pick': id => { ui.sel = id; },
   'meal-cam': () => {
     const date = ui.sel;
-    pickImage(img => {
+    pickImage((img, im, i, n) => {
       const id = uid() + uid(), v = Date.now();
       (S.meals = S.meals || []).push({ id, date, text: '', img: v, at: v, who: 'all' });
-      mealImgPut(id, v, img); ui.fx = id; save(); render(); toast('사진을 올렸습니다. 사진을 누르면 메뉴를 적을 수 있습니다');
-    });
+      mealImgPut(id, v, img); ui.fx = id; save(); if (ui.tab === 'menu') render();
+      if (i === n - 1) toast(n > 1 ? `사진 ${n}장을 올렸습니다` : '사진을 올렸습니다. 사진을 누르면 메뉴를 적을 수 있습니다');
+    }, true);
     return false;
+  },
+  'meal-top': () => {
+    syncMeal();
+    (S.meals || []).forEach(m => { if (m.date === draft.date) { if (m.id === draft.id) m.top = 1; else delete m.top; } });
+    draft.top = 1; save(); mealModal(); toast('대표 사진으로 정했습니다'); return false;
   },
   'meal-chip': id => { const el = $('#mlText'), cur = dishes(el.value); if (!cur.includes(id)) el.value = [...cur, id].join(', '); el.focus(); return false; },
   'meal-add': () => {
@@ -1189,6 +1207,7 @@ const MEAL_ACT = {
     const x = (S.meals || []).find(m => m.id === draft.id), img = draftImg, has = img === undefined ? !!draft.img : !!img;
     if (!draft.text && !has) { toast('먹은 것을 적거나 사진을 넣으세요'); return false; }
     if (x) {
+      if (x.date !== draft.date) delete x.top;
       x.text = draft.text; x.date = draft.date;
       if (img !== undefined) { x.img = img ? Date.now() : 0; if (img) mealImgPut(x.id, x.img, img); else mealImgDrop(x.id); }
       save();
@@ -1353,7 +1372,7 @@ function shiftMonth(n) { const d = new Date(ui.y, ui.m + n, 1); ui.y = d.getFull
 // 달 넘김: 옆 달 화면이 밀려 들어오는 애니메이션
 let sliding = false;
 function slide(dir) {
-  const tr = $('#track'), pg = $('#pager');
+  const tr = $('#track') || $('#mtrack'), pg = $('#pager') || $('#mpager');
   if (!tr || sliding) return;
   sliding = true;
   const ease = '.3s cubic-bezier(.22,.8,.24,1)';
@@ -1381,7 +1400,7 @@ const openDraft = (kind, obj, fn) => { draft = obj; draftKind = kind; fn(); retu
 const ACT = {
   noop: () => false,
   tab: id => { ui.tab = id; ui.sheet = false; if ($('#dlg').open) closeModal(); },
-  month: id => { if (ui.tab === 'cal' && $('#track')) { slide(+id); return false; } shiftMonth(+id); },
+  month: id => { if ((ui.tab === 'cal' && $('#track')) || (ui.tab === 'menu' && $('#mtrack'))) { slide(+id); return false; } shiftMonth(+id); },
   today: () => goto(new Date()),
   pick: id => { goto(parse(id)); if (ui.tab === 'cal' && !ui.edit && !ui.split) { ui.sheet = true; if (memosOn(id).length || cpOn(id).length) ui.dayTab = 'memo'; } },
   'day-open': () => { ui.sheet = true; ui.dayTab = 'shift'; },
@@ -1564,7 +1583,7 @@ const CH = {
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
-  if (swallow && el.closest('#pager, #daylist, .handle')) return; // 끌어서 넘긴 직후의 탭은 무시
+  if (swallow && el.closest('#pager, #mpager, #daylist, .handle')) return; // 끌어서 넘긴 직후의 탭은 무시
   if (ACT[el.dataset.act](el.dataset.id, el.dataset.x) !== false) render();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.id === 'liText') { e.preventDefault(); ACT['li-add'](); } });
@@ -1579,6 +1598,7 @@ $('#dlg').addEventListener('click', e => { if (e.target.id === 'dlg') { ACT.clos
 // 달력을 좌우로 끌면 옆 달로, 위아래로 끌면 접히고 펴진다. 손가락을 그대로 따라온다
 let drag = null, swallow = false;
 document.addEventListener('pointerdown', e => {
+  if (ui.tab === 'menu' && !sliding && e.target.closest('#mpager') && !(e.pointerType === 'mouse' && e.button)) { drag = { x: e.clientX, y: e.clientY, t: performance.now(), w: $('#mpager').clientWidth, h: true, menu: true, mode: '', dx: 0 }; return; }
   if (ui.tab !== 'cal' || sliding || folding || (e.pointerType === 'mouse' && e.button)) return;
   const pg = e.target.closest('#pager'), zone = pg || e.target.closest('.handle, .dlh');
   if (!zone || e.target.closest('.dlh button')) return;
@@ -1593,11 +1613,11 @@ document.addEventListener('pointermove', e => {
     if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
     drag.mode = Math.abs(dy) > Math.abs(dx) ? 'v' : 'h';
     if (drag.mode === 'h' && !drag.h) { drag = null; return; }
-    if (drag.mode === 'v') { if (ui.edit) { drag = null; return; } foldStart(); }
+    if (drag.mode === 'v') { if (ui.edit || drag.menu) { drag = null; return; } foldStart(); }
   }
   if (drag.mode === 'h') {
     drag.dx = dx;
-    const tr = $('#track');
+    const tr = $('#track') || $('#mtrack');
     if (tr) { tr.style.transition = 'none'; tr.style.transform = `translateX(calc(-100% + ${dx}px))`; }
   } else {
     drag.p = Math.min(1, Math.max(0, drag.p0 - dy / drag.range));
@@ -1617,7 +1637,7 @@ function dragEnd(e) {
   }
   const fast = Math.abs(d.dx) / dt > 0.45;
   if (e.type === 'pointerup' && (Math.abs(d.dx) > d.w * 0.22 || (fast && Math.abs(d.dx) > 30))) slide(d.dx < 0 ? 1 : -1);
-  else { const tr = $('#track'); if (tr) { tr.style.transition = 'transform .2s ease-out'; tr.style.transform = 'translateX(-100%)'; } }
+  else { const tr = $('#track') || $('#mtrack'); if (tr) { tr.style.transition = 'transform .2s ease-out'; tr.style.transform = 'translateX(-100%)'; } }
 }
 document.addEventListener('pointerup', dragEnd);
 document.addEventListener('pointercancel', dragEnd);
