@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-25'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-26'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -764,7 +764,7 @@ function applyKey(k, v) {
     const id = k.slice(2), i = S.fridge.findIndex(x => x.id === id);
     if (gone) { if (i >= 0) S.fridge.splice(i, 1); }
     else if (isObj(v) && v.id === id && isStr(v.name)) {
-      const x = { id, name: v.name.slice(0, 40), zone: FZONE.some(z => z[0] === v.zone) ? v.zone : 'cold', exp: isDate(v.exp) ? v.exp : '', at: +v.at || 0 };
+      const x = { id, name: v.name.slice(0, 40), zone: FZONE.some(z => z[0] === v.zone) ? v.zone : 'cold', exp: isDate(v.exp) ? v.exp : '', qty: Math.min(99, Math.max(1, Math.round(+v.qty) || 1)), at: +v.at || 0 };
       if (i >= 0) S.fridge[i] = x; else S.fridge.push(x);
     }
   }
@@ -1260,7 +1260,7 @@ function viewFridge() {
   const bad = all.filter(x => x.exp && ddGap(x.exp) < 0).length, soon = frSoon().length - bad;
   const box = ([k, n, e]) => { const list = all.filter(x => x.zone === k);
     return `<div class="frz"><div class="frh"><span>${e} ${n}</span><span class="sub">${list.length ? list.length + '개' : ''}</span><button class="fit" data-act="fr-new" data-id="${k}">+ 넣기</button></div>
-      <div class="frg">${list.map(x => `<div class="fri ${ui.fx === x.id ? 'fx-new' : ''}" data-act="fr-edit" data-id="${x.id}"><div class="fre">${frEmo(x.name)}</div><div class="frn">${esc(x.name)}</div>${frBadge(x)}</div>`).join('') || '<div class="sub fremp">텅 비었어요</div>'}</div></div>`; };
+      <div class="frg">${list.map(x => `<div class="fri ${ui.fx === x.id ? 'fx-new' : ''}" data-act="fr-edit" data-id="${x.id}"><div class="fre">${frEmo(x.name)}</div><div class="frn">${esc(x.name)}</div>${frBadge(x)}${(x.qty || 1) > 1 ? `<i class="frq">${x.qty}</i>` : ''}</div>`).join('') || '<div class="sub fremp">텅 비었어요</div>'}</div></div>`; };
   return `${backBar('우리집 냉장고')}
   <div class="frtop">${all.length ? (bad || soon ? `${bad ? `<b class="bad">지난 것 ${bad}개</b>` : ''}${bad && soon ? ' · ' : ''}${soon ? `<b class="soon">빨리 먹어요 ${soon}개</b>` : ''}` : '다 넉넉해요 😋') : '냉장고에 넣은 것을 적어 두세요 🐧'}</div>
   <div class="fridge">${FZONE.map(box).join('')}</div>`;
@@ -1270,17 +1270,22 @@ function frModal() {
   modal(`<h2>${isNew ? '냉장고에 넣기' : frEmo(x.name) + ' ' + esc(x.name)}</h2>
     <input id="frName" maxlength="40" value="${esc(x.name)}" placeholder="이름 (예: 우유, 김치찌개)">
     <label>어디에</label><div class="chips">${FZONE.map(([k, n, e]) => `<button class="chip plain ${x.zone === k ? 'cur' : ''}" data-act="fr-zone" data-id="${k}">${e} ${n}</button>`).join('')}</div>
+    <label>개수</label><div class="row frqty"><button class="fit" data-act="fr-qty" data-id="-1" aria-label="하나 줄이기">−</button><input id="frQty" type="number" inputmode="numeric" min="1" max="99" value="${x.qty || 1}"><button class="fit" data-act="fr-qty" data-id="1" aria-label="하나 늘리기">+</button></div>
     <label>언제까지</label><div class="chips">${[[3, '3일'], [7, '1주'], [14, '2주'], [30, '1달'], [90, '3달'], [0, '날짜 없음']].map(([n, t]) => `<button class="chip plain" data-act="fr-days" data-id="${n}">${t}</button>`).join('')}</div>
     <input type="date" id="frExp" value="${esc(x.exp)}" style="margin-top:8px">
-    <div class="row" style="margin-top:16px">${!isNew ? '<button class="fit" data-act="fr-out">🍽️ 다 먹었어요</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="fr-save">${isNew ? '넣기' : '저장'}</button></div>`);
+    ${!isNew ? '<div class="row" style="margin-top:14px">' + ((x.qty || 1) > 1 ? '<button data-act="fr-one">하나 먹었어요</button>' : '') + '<button data-act="fr-out">🍽️ 다 먹었어요</button></div>' : ''}
+    <div class="row" style="margin-top:${isNew ? 16 : 8}px"><button data-act="close">취소</button><button class="pri" data-act="fr-save">${isNew ? '넣기' : '저장'}</button></div>`);
 }
+const frQ = () => Math.min(99, Math.max(1, Math.round(+$('#frQty').value) || 1));
 const FRIDGE_ACT = {
-  'fr-new': id => openDraft('fridge', { id: uid() + uid(), name: '', zone: id || 'cold', exp: '', at: Date.now() }, frModal),
+  'fr-qty': id => { $('#frQty').value = Math.min(99, Math.max(1, frQ() + +id)); return false; },
+  'fr-one': () => { const x = (S.fridge || []).find(n => n.id === draft.id); if (x) { x.qty = Math.max(1, (x.qty || 1) - 1); save(); toast(`하나 꺼냈어요 · ${x.qty}개 남음`); } closeModal(); },
+  'fr-new': id => openDraft('fridge', { id: uid() + uid(), name: '', zone: id || 'cold', exp: '', qty: 1, at: Date.now() }, frModal),
   'fr-edit': id => { const x = (S.fridge || []).find(n => n.id === id); return x ? openDraft('fridge', { ...x }, frModal) : false; },
   'fr-zone': id => { draft.zone = id; document.querySelectorAll('#dlg [data-act=fr-zone]').forEach(b => b.classList.toggle('cur', b.dataset.id === id)); return false; },
   'fr-days': id => { $('#frExp').value = +id ? ymd(addDays(parse(ymd(new Date())), +id)) : ''; return false; },
   'fr-save': () => {
-    const x = draft; x.name = $('#frName').value.trim(); x.exp = $('#frExp').value || '';
+    const x = draft; x.name = $('#frName').value.trim(); x.exp = $('#frExp').value || ''; x.qty = frQ();
     if (!x.name) { toast('이름을 입력하세요'); return false; }
     S.fridge = S.fridge || [];
     const i = S.fridge.findIndex(n => n.id === x.id);

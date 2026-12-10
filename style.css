@@ -373,3 +373,17 @@ button.mcam{position:static;width:100%;height:auto;border-radius:10px;padding:12
 .frb.soon{background:#ffe8cc;color:#d9480f}
 .frb.bad{background:#ffe3e3;color:#c92a2a}
 .fremp{grid-column:1/-1;text-align:center;padding:10px 0}
+.fridge{border-radius:20px;border-width:2px}
+.frz{padding:7px 8px 9px;border-bottom-width:2px}
+.frh{margin-bottom:6px;font-size:calc(13px*var(--ts))}
+.frh button{padding:3px 9px;font-size:calc(12px*var(--ts))}
+.frg{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.fri{position:relative;border-radius:10px;padding:4px 2px 4px}
+.fre{font-size:17px;line-height:1.2}
+.frn{font-size:calc(11px*var(--ts))}
+.frb{margin-top:1px;font-size:calc(9.5px*var(--ts));padding:0 5px}
+.frq{position:absolute;top:-3px;right:-2px;min-width:16px;height:16px;line-height:16px;border-radius:8px;background:#2b4a6b;color:#fff;font-size:calc(10px*var(--ts));font-style:normal;text-align:center;padding:0 3px}
+.fremp{padding:4px 0}
+.frqty{align-items:center}
+.frqty input{text-align:center}
+.frqty button{min-width:44px}
