@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-27'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-28'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -1274,6 +1274,7 @@ function viewFridge() {
       <div class="fbar"><i></i><i></i></div>
       <div class="ffrz"><div class="fcol">${slot('frz', 'l1')}${slot('frz', 'l2')}</div><div class="fcol">${slot('frz', 'r1')}${slot('frz', 'r2')}</div></div>
     </div>
+    ${all.length ? '<div class="sub" style="text-align:center;margin-top:8px">꾹 눌러서 끌면 다른 칸으로 옮길 수 있어요</div>' : ''}
   </div>`;
 }
 function frModal() {
@@ -1308,6 +1309,50 @@ const FRIDGE_ACT = {
   },
   'fr-out': () => { S.fridge = (S.fridge || []).filter(n => n.id !== draft.id); save(); closeModal(); toast('냉장고에서 꺼냈어요'); },
 };
+// 꾹 눌러서 끌면 다른 칸으로 옮긴다
+let frDrag = null;
+function frDragEnd(drop) {
+  const d = frDrag; frDrag = null; if (!d) return;
+  clearTimeout(d.timer);
+  if (!d.on) return;
+  d.ghost.remove(); d.el.classList.remove('frfrom'); document.querySelectorAll('.frover').forEach(e => e.classList.remove('frover'));
+  swallow = true; setTimeout(() => { swallow = false; }, 350);
+  const x = (S.fridge || []).find(n => n.id === d.id);
+  if (!drop || !d.over || !x) return;
+  const [zone, pos] = d.over.split(':');
+  if (x.zone === zone && frPos(x) === (pos || '')) return;
+  x.zone = zone; x.pos = pos || ''; ui.fx = x.id; save(); render();
+  toast(`${x.name} → ${FZONE.find(z => z[0] === zone)[1].split(' ')[0]}${zone === 'room' ? ' 선반' : ' ' + FPOS[zone].find(p => p[0] === x.pos)[1]}`);
+}
+function frDragMove(x, y) {
+  const d = frDrag; d.ghost.style.transform = `translate(${x - d.w / 2}px,${y - d.h - 14}px) scale(1.12)`;
+  const el = document.elementFromPoint(x, y), sl = el && el.closest('.fslot');
+  document.querySelectorAll('.frover').forEach(e => { if (e !== sl) e.classList.remove('frover'); });
+  if (sl) sl.classList.add('frover');
+  d.over = sl ? sl.dataset.id : '';
+}
+document.addEventListener('pointerdown', e => {
+  if (ui.tab !== 'fridge' || frDrag || (e.pointerType === 'mouse' && e.button)) return;
+  const el = e.target.closest('.fhome .fri'); if (!el) return;
+  const d = frDrag = { id: el.dataset.id, el, x: e.clientX, y: e.clientY, on: false, over: '' };
+  d.timer = setTimeout(() => {
+    if (frDrag !== d || !document.body.contains(el)) { frDrag = null; return; }
+    const r = el.getBoundingClientRect(), g = el.cloneNode(true);
+    d.on = true; d.w = r.width; d.h = r.height; d.ghost = g;
+    g.classList.add('frghost'); g.classList.remove('fx-new'); g.style.width = r.width + 'px'; document.body.appendChild(g);
+    el.classList.add('frfrom'); if (navigator.vibrate) navigator.vibrate(15);
+    frDragMove(d.x, d.y);
+  }, 380);
+});
+document.addEventListener('pointermove', e => {
+  const d = frDrag; if (!d) return;
+  if (!d.on) { if (Math.abs(e.clientX - d.x) > 10 || Math.abs(e.clientY - d.y) > 10) { clearTimeout(d.timer); frDrag = null; } else { d.x = e.clientX; d.y = e.clientY; } return; }
+  frDragMove(e.clientX, e.clientY);
+});
+document.addEventListener('pointerup', () => frDragEnd(true));
+document.addEventListener('pointercancel', () => frDragEnd(false));
+document.addEventListener('touchmove', e => { if (frDrag && frDrag.on) e.preventDefault(); }, { passive: false });
+document.addEventListener('contextmenu', e => { if (e.target.closest && e.target.closest('.fhome .fri')) e.preventDefault(); });
 /* ===== 디데이: 며칠째 · 며칠 남음 ===== */
 const DKIND = [['up', '며칠째 (결혼, 사귄 날)'], ['year', '매년 (생일, 기념일)'], ['lyear', '매년 음력 (음력 생일)'], ['once', '한 번 (여행, 시험)']];
 const ddGap = ds => Math.round((parse(ds) - parse(ymd(new Date()))) / 864e5);
@@ -1706,7 +1751,7 @@ const CH = {
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
-  if (swallow && el.closest('#pager, #mpager, #daylist, .handle')) return; // 끌어서 넘긴 직후의 탭은 무시
+  if (swallow && el.closest('#pager, #mpager, #daylist, .handle, .fhome')) return; // 끌어서 넘긴 직후의 탭은 무시
   if (ACT[el.dataset.act](el.dataset.id, el.dataset.x) !== false) render();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.id === 'liText') { e.preventDefault(); ACT['li-add'](); } });

@@ -420,3 +420,7 @@ button.mcam{position:static;width:100%;height:auto;border-radius:10px;padding:12
 .frn{font-size:calc(10.5px*var(--ts))}
 .frb{font-size:calc(9px*var(--ts));padding:0 4px}
 .frq{top:-2px;right:-1px;min-width:14px;height:14px;line-height:14px;font-size:calc(9px*var(--ts))}
+.fhome .fri{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.frghost{position:fixed;left:0;top:0;z-index:999;pointer-events:none;margin:0;box-shadow:0 6px 16px rgba(0,0,0,.25);opacity:.95;background:#fff!important;border-color:#8fb4dd!important}
+.frfrom{opacity:.3}
+.fslot.frover{outline:2px dashed #3b82f6;outline-offset:-3px;background:rgba(59,130,246,.12)}
