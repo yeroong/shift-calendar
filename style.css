@@ -387,3 +387,36 @@ button.mcam{position:static;width:100%;height:auto;border-radius:10px;padding:12
 .frqty{align-items:center}
 .frqty input{text-align:center}
 .frqty button{min-width:44px}
+
+/* ===== 냉장고: 실제 모양 (위 선반 + 4도어) ===== */
+.fhome{margin:6px 12px 18px}
+.fslot{min-height:46px;padding:3px 4px 5px;cursor:pointer;min-width:0}
+.fsl{display:flex;justify-content:space-between;font-size:calc(10px*var(--ts));color:#7d8b99;padding:0 2px 2px}
+.fsl b{font-weight:400;color:#a9b6c3}
+.fslot .frg{grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
+.fdoor .frg,.fcol .frg{grid-template-columns:repeat(2,minmax(0,1fr))}
+.fdoor .frg{grid-template-columns:minmax(0,1fr)}
+.fshelf{background:transparent;padding-bottom:2px}
+.fshelf .frg{grid-template-columns:repeat(5,minmax(0,1fr))}
+.fshelf .fri{background:transparent;border-color:transparent}
+.fplank{height:9px;border-radius:3px;background:#c9a06a;border-bottom:3px solid #a47c48;position:relative;margin:0 2px 14px}
+.fplank i{position:absolute;top:9px;width:5px;height:9px;background:#a47c48;border-radius:0 0 3px 3px}
+.fplank i:first-child{left:18%}.fplank i:last-child{right:18%}
+.fbody{border:3px solid #aeb7c0;border-radius:14px;background:#aeb7c0;overflow:hidden;display:flex;flex-direction:column;gap:3px}
+.fcold{display:grid;grid-template-columns:22% minmax(0,1fr) 22%;gap:3px}
+.fdoor{background:#e9eef3;display:flex}
+.fdoor .fslot{flex:1}
+.fmid{background:#f7fbff;display:flex;flex-direction:column}
+.fmid .fslot{border-bottom:2px solid #d5e3f0}
+.fmid .fveg{border-bottom:0;background:#eaf6e4}
+.fbar{height:12px;background:#c3cbd3;display:flex;justify-content:center;gap:26%;align-items:center}
+.fbar i{width:16%;height:4px;border-radius:2px;background:#8e99a4}
+.ffrz{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}
+.fcol{background:#e3eefb;display:flex;flex-direction:column}
+.fcol .fslot{border-bottom:2px solid #c6d9ee}
+.fcol .fslot:last-child{border-bottom:0}
+.fri{padding:3px 1px}
+.fre{font-size:15px;line-height:1.2;display:block}
+.frn{font-size:calc(10.5px*var(--ts))}
+.frb{font-size:calc(9px*var(--ts));padding:0 4px}
+.frq{top:-2px;right:-1px;min-width:14px;height:14px;line-height:14px;font-size:calc(9px*var(--ts))}

@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-26'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-27'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -764,7 +764,7 @@ function applyKey(k, v) {
     const id = k.slice(2), i = S.fridge.findIndex(x => x.id === id);
     if (gone) { if (i >= 0) S.fridge.splice(i, 1); }
     else if (isObj(v) && v.id === id && isStr(v.name)) {
-      const x = { id, name: v.name.slice(0, 40), zone: FZONE.some(z => z[0] === v.zone) ? v.zone : 'cold', exp: isDate(v.exp) ? v.exp : '', qty: Math.min(99, Math.max(1, Math.round(+v.qty) || 1)), at: +v.at || 0 };
+      const x = { id, name: v.name.slice(0, 40), zone: FZONE.some(z => z[0] === v.zone) ? v.zone : 'cold', exp: isDate(v.exp) ? v.exp : '', qty: Math.min(99, Math.max(1, Math.round(+v.qty) || 1)), at: +v.at || 0 }; x.pos = frPos({ zone: x.zone, pos: v.pos });
       if (i >= 0) S.fridge[i] = x; else S.fridge.push(x);
     }
   }
@@ -1251,6 +1251,10 @@ const FEMO = [['🍲', ['찌개', '전골', '카레', '국', '탕']], ['🥛', [
   ['🍗', ['닭', '치킨']], ['🥓', ['햄', '소시지', '베이컨', '스팸']], ['🥩', ['고기', '삼겹', '목살', '소고기', '돼지', '한우', '갈비', '차돌', '등심']], ['🦐', ['새우']], ['🦑', ['오징어', '낙지', '문어', '쭈꾸미']], ['🐟', ['생선', '고등어', '갈치', '연어', '참치', '조기', '회', '명란', '알']],
   ['🍎', ['사과']], ['🍌', ['바나나']], ['🍓', ['딸기']], ['🍇', ['포도', '블루베리']], ['🍊', ['귤', '오렌지', '한라봉']], ['🍉', ['수박']], ['🍑', ['복숭아', '자두']], ['🍅', ['토마토']], ['🥕', ['당근']], ['🧅', ['양파', '대파', '쪽파', '파']], ['🧄', ['마늘']], ['🥔', ['감자', '고구마']], ['🍄', ['버섯']], ['🥒', ['오이', '애호박', '호박']], ['🌶️', ['고추', '파프리카', '피망']],
   ['🥟', ['만두']], ['🍞', ['빵', '식빵', '베이글', '케이크']], ['🍦', ['아이스크림', '빙수']], ['🍺', ['맥주']], ['🍶', ['소주', '막걸리', '와인', '술']], ['🧃', ['주스', '음료', '콜라', '사이다']], ['🍜', ['면', '라면', '우동', '파스타']], ['🍚', ['밥', '죽', '떡']], ['🧴', ['소스', '케첩', '마요', '드레싱', '간장', '고추장', '된장', '쌈장', '잼']], ['🥘', ['반찬', '볶음', '조림', '무침', '전', '밀키트']], ['⬜', ['두부', '어묵']]];
+// 칸 위치: 실제 4도어 냉장고처럼 위는 냉장(양쪽 문 + 가운데 선반 + 야채칸), 아래는 냉동(왼쪽·오른쪽 서랍)
+const FPOS = { room: [['', '선반']], cold: [['ld', '왼쪽 문'], ['s1', '위 칸'], ['s2', '가운데 칸'], ['s3', '아래 칸'], ['v', '야채칸'], ['rd', '오른쪽 문']], frz: [['l1', '왼쪽 위'], ['l2', '왼쪽 아래'], ['r1', '오른쪽 위'], ['r2', '오른쪽 아래']] };
+const FDEF = { room: '', cold: 's2', frz: 'l1' };
+const frPos = x => (FPOS[x.zone] || []).some(p => p[0] === x.pos) ? x.pos : FDEF[x.zone] || '';
 const frEmo = name => (FEMO.find(([, ws]) => ws.some(w => name.includes(w))) || ['🥡'])[0];
 const frGap = x => x.exp ? ddGap(x.exp) : null;
 const frSoon = () => (S.fridge || []).filter(x => x.exp && ddGap(x.exp) <= 3);
@@ -1258,18 +1262,26 @@ const frBadge = x => { const g = frGap(x); return g === null ? '' : `<span class
 function viewFridge() {
   const all = (S.fridge || []).slice().sort((a, b) => (a.exp || '9') < (b.exp || '9') ? -1 : (a.exp || '9') > (b.exp || '9') ? 1 : a.at - b.at);
   const bad = all.filter(x => x.exp && ddGap(x.exp) < 0).length, soon = frSoon().length - bad;
-  const box = ([k, n, e]) => { const list = all.filter(x => x.zone === k);
-    return `<div class="frz"><div class="frh"><span>${e} ${n}</span><span class="sub">${list.length ? list.length + '개' : ''}</span><button class="fit" data-act="fr-new" data-id="${k}">+ 넣기</button></div>
-      <div class="frg">${list.map(x => `<div class="fri ${ui.fx === x.id ? 'fx-new' : ''}" data-act="fr-edit" data-id="${x.id}"><div class="fre">${frEmo(x.name)}</div><div class="frn">${esc(x.name)}</div>${frBadge(x)}${(x.qty || 1) > 1 ? `<i class="frq">${x.qty}</i>` : ''}</div>`).join('') || '<div class="sub fremp">텅 비었어요</div>'}</div></div>`; };
+  const tile = x => `<div class="fri ${ui.fx === x.id ? 'fx-new' : ''}" data-act="fr-edit" data-id="${x.id}"><span class="fre">${frEmo(x.name)}</span><div class="frn">${esc(x.name)}</div>${frBadge(x)}${(x.qty || 1) > 1 ? `<i class="frq">${x.qty}</i>` : ''}</div>`;
+  const slot = (zone, pos, cls = '') => { const list = all.filter(x => x.zone === zone && frPos(x) === pos), name = FPOS[zone].find(p => p[0] === pos)[1];
+    return `<div class="fslot ${cls}" data-act="fr-new" data-id="${zone}:${pos}"><div class="fsl">${name}<b>+</b></div><div class="frg">${list.map(tile).join('')}</div></div>`; };
   return `${backBar('우리집 냉장고')}
-  <div class="frtop">${all.length ? (bad || soon ? `${bad ? `<b class="bad">지난 것 ${bad}개</b>` : ''}${bad && soon ? ' · ' : ''}${soon ? `<b class="soon">빨리 먹어요 ${soon}개</b>` : ''}` : '다 넉넉해요 😋') : '냉장고에 넣은 것을 적어 두세요 🐧'}</div>
-  <div class="fridge">${FZONE.map(box).join('')}</div>`;
+  <div class="frtop">${all.length ? (bad || soon ? `${bad ? `<b class="bad">지난 것 ${bad}개</b>` : ''}${bad && soon ? ' · ' : ''}${soon ? `<b class="soon">빨리 먹어요 ${soon}개</b>` : ''}` : '다 넉넉해요 😋') : '칸을 눌러서 넣은 것을 적어 두세요 🐧'}</div>
+  <div class="fhome">
+    ${slot('room', '', 'fshelf')}<div class="fplank"><i></i><i></i></div>
+    <div class="fbody">
+      <div class="fcold"><div class="fdoor">${slot('cold', 'ld')}</div><div class="fmid">${slot('cold', 's1')}${slot('cold', 's2')}${slot('cold', 's3')}${slot('cold', 'v', 'fveg')}</div><div class="fdoor">${slot('cold', 'rd')}</div></div>
+      <div class="fbar"><i></i><i></i></div>
+      <div class="ffrz"><div class="fcol">${slot('frz', 'l1')}${slot('frz', 'l2')}</div><div class="fcol">${slot('frz', 'r1')}${slot('frz', 'r2')}</div></div>
+    </div>
+  </div>`;
 }
 function frModal() {
   const x = draft, isNew = !(S.fridge || []).some(n => n.id === x.id);
   modal(`<h2>${isNew ? '냉장고에 넣기' : frEmo(x.name) + ' ' + esc(x.name)}</h2>
     <input id="frName" maxlength="40" value="${esc(x.name)}" placeholder="이름 (예: 우유, 김치찌개)">
-    <label>어디에</label><div class="chips">${FZONE.map(([k, n, e]) => `<button class="chip plain ${x.zone === k ? 'cur' : ''}" data-act="fr-zone" data-id="${k}">${e} ${n}</button>`).join('')}</div>
+    <label>어디에</label><div class="chips">${FZONE.map(([k, n, e]) => `<button class="chip plain ${x.zone === k ? 'cur' : ''}" data-act="fr-zone" data-id="${k}">${e} ${n.split(' ')[0]}</button>`).join('')}</div>
+    ${FPOS[x.zone].length > 1 ? `<div class="chips" style="margin-top:6px">${FPOS[x.zone].map(([k, n]) => `<button class="chip plain ${frPos(x) === k ? 'cur' : ''}" data-act="fr-pos" data-id="${k}">${n}</button>`).join('')}</div>` : ''}
     <label>개수</label><div class="row frqty"><button class="fit" data-act="fr-qty" data-id="-1" aria-label="하나 줄이기">−</button><input id="frQty" type="number" inputmode="numeric" min="1" max="99" value="${x.qty || 1}"><button class="fit" data-act="fr-qty" data-id="1" aria-label="하나 늘리기">+</button></div>
     <label>언제까지</label><div class="chips">${[[3, '3일'], [7, '1주'], [14, '2주'], [30, '1달'], [90, '3달'], [0, '날짜 없음']].map(([n, t]) => `<button class="chip plain" data-act="fr-days" data-id="${n}">${t}</button>`).join('')}</div>
     <input type="date" id="frExp" value="${esc(x.exp)}" style="margin-top:8px">
@@ -1277,15 +1289,17 @@ function frModal() {
     <div class="row" style="margin-top:${isNew ? 16 : 8}px"><button data-act="close">취소</button><button class="pri" data-act="fr-save">${isNew ? '넣기' : '저장'}</button></div>`);
 }
 const frQ = () => Math.min(99, Math.max(1, Math.round(+$('#frQty').value) || 1));
+function frSync() { Object.assign(draft, { name: $('#frName').value.trim(), exp: $('#frExp').value || '', qty: frQ() }); }
 const FRIDGE_ACT = {
   'fr-qty': id => { $('#frQty').value = Math.min(99, Math.max(1, frQ() + +id)); return false; },
   'fr-one': () => { const x = (S.fridge || []).find(n => n.id === draft.id); if (x) { x.qty = Math.max(1, (x.qty || 1) - 1); save(); toast(`하나 꺼냈어요 · ${x.qty}개 남음`); } closeModal(); },
-  'fr-new': id => openDraft('fridge', { id: uid() + uid(), name: '', zone: id || 'cold', exp: '', qty: 1, at: Date.now() }, frModal),
+  'fr-new': id => { const [zone, pos] = String(id || 'cold:s2').split(':'); return openDraft('fridge', { id: uid() + uid(), name: '', zone, pos: pos || '', exp: '', qty: 1, at: Date.now() }, frModal); },
   'fr-edit': id => { const x = (S.fridge || []).find(n => n.id === id); return x ? openDraft('fridge', { ...x }, frModal) : false; },
-  'fr-zone': id => { draft.zone = id; document.querySelectorAll('#dlg [data-act=fr-zone]').forEach(b => b.classList.toggle('cur', b.dataset.id === id)); return false; },
+  'fr-zone': id => { frSync(); draft.zone = id; draft.pos = FDEF[id]; frModal(); return false; },
+  'fr-pos': id => { draft.pos = id; document.querySelectorAll('#dlg [data-act=fr-pos]').forEach(b => b.classList.toggle('cur', b.dataset.id === id)); return false; },
   'fr-days': id => { $('#frExp').value = +id ? ymd(addDays(parse(ymd(new Date())), +id)) : ''; return false; },
   'fr-save': () => {
-    const x = draft; x.name = $('#frName').value.trim(); x.exp = $('#frExp').value || ''; x.qty = frQ();
+    frSync(); const x = draft; x.pos = frPos(x);
     if (!x.name) { toast('이름을 입력하세요'); return false; }
     S.fridge = S.fridge || [];
     const i = S.fridge.findIndex(n => n.id === x.id);

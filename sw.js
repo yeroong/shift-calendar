@@ -1,5 +1,5 @@
 // 네트워크 우선, 실패하면 캐시 사용(오프라인 동작)
-const CACHE = 'shiftcal-v31';
+const CACHE = 'shiftcal-v32';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon.svg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
