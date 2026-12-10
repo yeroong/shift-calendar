@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-2'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-3'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -454,6 +454,10 @@ function viewSet() {
   return `<div class="card"><h2>함께 보기</h2>
     <div class="row"><div><label>이 폰을 쓰는 사람</label><select data-ch="mine">${WHOS.map(id => `<option value="${id}" ${id === mine() ? 'selected' : ''}>${WHO[id]}</option>`).join('')}</select></div><div><label>실시간 공유</label><button style="width:100%" data-act="sync-open">${SY ? '연결됨 · 관리' : '연결하기'}</button></div></div>
     <div class="sub" style="margin-top:6px">근무는 태원 근무 하나를 함께 보고, 메모는 누구 것인지 나눠 적습니다. 새 메모는 이 폰을 쓰는 사람 것으로 시작합니다.</div></div>
+  <div class="card"><h2>근무 캘린더</h2>
+    <button style="width:100%" data-act="cal-edit" data-id="tw">패턴 · 미루기 편집</button>
+    <button class="${ui.edit ? 'on' : ''}" style="width:100%;margin-top:8px" data-act="edit-mode">✏️ 하루씩 빠른 입력 ${ui.edit ? '끄기' : '켜기'}</button>
+    <div class="sub" style="margin-top:6px">빠른 입력을 켜면 달력으로 이동하고, 근무를 누를 때마다 다음 날로 넘어갑니다.</div></div>
   <div class="card"><h2>근무 종류</h2>
     <div class="list">${S.types.map((t, i) => `<div style="${t.hidden ? 'opacity:.45' : ''}">${badge(t.id)}<span class="grow">${esc(t.name)}<div class="sub">${t.off ? '휴무' : `${t.start}~${t.end} · 휴게 ${t.breakMin}분`}${t.hidden ? ' · 감춤' : ''}</div></span>
       <button class="ghost fit" data-act="type-move" data-id="${t.id}" data-x="-1" aria-label="위로" ${i ? '' : 'disabled'}>↑</button><button class="ghost fit" data-act="type-move" data-id="${t.id}" data-x="1" aria-label="아래로" ${i < S.types.length - 1 ? '' : 'disabled'}>↓</button>
@@ -1076,7 +1080,7 @@ const ACT = {
   'day-tab': id => { ui.dayTab = id; },
   split: () => { fold(ui.split ? 0 : 1); return false; },
   'rep-tab': id => { ui.repTab = id; },
-  'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; ui.split = false; closeModal(); },
+  'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; ui.split = false; ui.tab = 'cal'; closeModal(); },
   'menu-open': () => {
     const nCp = (S.coupons || []).filter(c => !c.used).length;
     modal(`<h2>태린라이프 <span class="sub" style="font-weight:400">버전 ${VER}</span></h2>
@@ -1085,11 +1089,7 @@ const ACT = {
         <div data-act="tab" data-id="cal"><span class="fit">🗓️</span><span class="grow"><b>근무 캘린더</b></span></div>
         <div data-act="tab" data-id="coupon"><span class="fit">🎟️</span><span class="grow"><b>쿠폰함</b><div class="sub">기프티콘·쿠폰 보관</div></span><span class="sub fit">${nCp ? nCp + '장' : ''}</span></div>
       </div>
-      <h3>캘린더</h3>
-      <button style="width:100%" data-act="cal-edit" data-id="tw">패턴 · 미루기 편집</button>
-      <button style="width:100%;margin-top:8px" data-act="sync-open">👥 함께 보기 연결 ${SY ? '(연결됨)' : ''}</button>
-      <button class="${ui.edit ? 'on' : ''}" style="width:100%;margin-top:8px" data-act="edit-mode">✏️ 하루씩 빠른 입력 ${ui.edit ? '끄기' : '켜기'}</button>
-      <div class="row" style="margin-top:8px"><button data-act="tab" data-id="set">⚙️ 설정</button><button data-act="close">닫기</button></div>`);
+      <button style="width:100%;margin-top:12px" data-act="close">닫기</button>`);
     return false;
   },
   who: id => { ui.who = id; S.settings.view = id; store(); },
