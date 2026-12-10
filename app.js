@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-17'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-18'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -1090,7 +1090,7 @@ function viewMenu() {
   return `${monthNav()}${tabs}<div class="mg">${dow}${'<div></div>'.repeat(blanks)}${cells}</div></div>
   <div class="card mlcard"><h3 class="lih" style="margin-top:0">${sd.getMonth() + 1}월 ${sd.getDate()}일 (${DOW[sd.getDay()]})${ui.sel === tds ? ' · 오늘' : ''}</h3>
     <div class="lis">${day.map(x => `<div class="li ${ui.fx === x.id ? 'fx-new' : ''}" data-act="meal-edit" data-id="${x.id}" style="cursor:pointer"><span class="tag fit">${MTIME.find(t => t[0] === x.meal)[1]}</span><span class="grow">${esc(x.name)}${x.shop ? ` <span class="sub">${esc(x.shop)}</span>` : ''}</span>${x.how ? `<span class="sub fit">${MHOW.find(t => t[0] === x.how)[1]}</span>` : ''}<span class="tag fit" style="background:${mcat(x.cat)[2]};color:#fff">${mcat(x.cat)[1]}</span></div>`).join('') || '<div class="sub" style="padding:8px 0">기록이 없습니다</div>'}</div>
-    <div class="row" style="margin-top:8px"><select class="fit" data-ch="ml-meal" id="mlMeal" aria-label="끼니">${MTIME.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('')}</select><input id="mlText" maxlength="100" enterkeyhint="done" placeholder="먹은 것 (예: 김치찌개)"><button class="fit pri" data-act="meal-add">추가</button></div>
+    <div class="row mlrow" style="margin-top:8px"><select class="fit" data-ch="ml-meal" id="mlMeal" aria-label="끼니">${MTIME.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('')}</select><input id="mlText" maxlength="100" enterkeyhint="done" placeholder="먹은 것 (예: 김치찌개)"><button class="fit pri" data-act="meal-add">추가</button></div>
     ${fav.length ? `<div class="chips" style="margin-top:8px">${fav.map(k => `<button class="chip plain" data-act="meal-quick" data-id="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}
     <button class="ghost sub" style="margin-top:8px;padding-left:0" data-act="meal-bulk">여러 개 한꺼번에 넣기</button></div>`;
 }
