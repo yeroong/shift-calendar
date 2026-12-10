@@ -284,3 +284,17 @@ button:active,.chip:active{transform:scale(.95)}
 .li.bin .bt{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub);text-decoration:line-through}
 .li.bin .sub{display:block;font-size:calc(10.5px*var(--ts))}
 .li.bin button:not(.ghost){padding:4px 10px;font-size:calc(12px*var(--ts))}
+
+/* ===== 메뉴 달력 ===== */
+.mlcard{padding:10px}
+.mg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
+.mg .dow{text-align:center;font-size:calc(11px*var(--ts));color:var(--sub);padding:2px 0}
+.mc{min-height:64px;border-radius:8px;padding:2px 1px;border:1.5px solid transparent;cursor:pointer;overflow:hidden;transition:transform .12s ease-out}
+.mc:active{transform:scale(.94)}
+.mc.sel{border-color:var(--fg)}
+.mc .n{font-size:calc(12px*var(--ts));font-weight:600;width:20px;height:20px;line-height:20px;text-align:center;margin:0 auto;border-radius:50%}
+.mc.tdy .n{background:var(--pri);color:#fff!important}
+.mn{font-size:calc(9.5px*var(--ts));line-height:1.3;color:#fff;border-radius:3px;padding:0 2px;margin-top:1px;white-space:nowrap;overflow:hidden}
+.mmore{font-size:calc(9px*var(--ts));color:var(--sub);text-align:center;line-height:1.2}
+.mdot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.mlx{font-weight:500;min-width:34px;text-align:right}

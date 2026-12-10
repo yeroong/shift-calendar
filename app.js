@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-14'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-15'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -62,6 +62,7 @@ function defaults() {
     leaveTypes: [{ id: 'L1', name: '연차', days: 1, paid: true }, { id: 'L2', name: '반차', days: 0.5, paid: true }, { id: 'L3', name: '병가', days: 0, paid: false }],
     otTypes: [{ id: 'ot1', name: '오버타임 1', rate: 1.5 }, { id: 'ot2', name: '오버타임 2', rate: 2 }],
     items: [],       // 장보기·할 일: { id,list(shop|todo),who,text,done(끝낸 때, 아니면 0),at }
+    meals: [],       // 먹은 것: { id,date,meal(b|l|d|n),name,cat,shop,how(home|out|dlv|''),who,at }
     notes: [],       // 공용 메모장: { id,who,title,body,pin,at,upd }
     coupons: [],     // { id,name,shop,exp,code,memo,img(사진 판 번호, 없으면 0),used(사용한 때, 아니면 0),at }
     settings: {
@@ -107,7 +108,7 @@ function store() { localStorage.setItem(KEY, JSON.stringify(S)); }
 function save() { store(); if (SY) { track(); schedulePush(); flushImgs(); } }
 
 const today = new Date();
-const ui = { sheet: false, tab: S.settings.firstTab === 'team' ? 'cal' : S.settings.firstTab, y: today.getFullYear(), m: today.getMonth(), sel: ymd(today), who: S.settings.view || 'all', ed: '', edit: false, dayTab: 'shift', repTab: 'work', q: '', label: '' };
+const ui = { sheet: false, tab: ['team', 'alarm'].includes(S.settings.firstTab) ? 'cal' : S.settings.firstTab, y: today.getFullYear(), m: today.getMonth(), sel: ymd(today), who: S.settings.view || 'all', ed: '', edit: false, dayTab: 'shift', repTab: 'work', q: '', label: '' };
 let draft = null, draftKind = '', modalKind = '';
 
 const typeById = id => S.types.find(t => t.id === id);
@@ -265,7 +266,7 @@ function badge(id, quiet) {
   if (!t) return quiet ? '' : '<span class="badge none">-</span>';
   return t.plain ? `<span class="badge plain" style="color:${esc(t.color)}">${esc(t.short)}</span>` : `<span class="badge" style="background:${esc(t.color)};color:${textOn(t.color)}">${esc(t.short)}</span>`;
 }
-const SUBS = ['memos', 'coupon', 'list', 'note'], VIEWS = { cal: 1, now: 1, alarm: 1, set: 1, memos: 1, coupon: 1, list: 1, note: 1 }, seen = { tab: '', key: '', ready: false };
+const SUBS = ['memos', 'coupon', 'list', 'note'], VIEWS = { cal: 1, now: 1, alarm: 1, menu: 1, set: 1, memos: 1, coupon: 1, list: 1, note: 1 }, seen = { tab: '', key: '', ready: false };
 // 줄이 접히며 사라진 뒤에 실제로 지운다
 function fxOut(el, done) {
   if (!el || matchMedia('(prefers-reduced-motion:reduce)').matches) { done(); render(); return; }
@@ -275,12 +276,12 @@ function fxOut(el, done) {
 function render() {
   const r = document.documentElement, st = S.settings;
   r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15); r.style.setProperty('--ts', TS[st.textSize] || TS[2]);
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && ['memos', 'coupon', 'list', 'note'].includes(ui.tab))));
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && ['memos', 'coupon', 'list', 'note'].includes(ui.tab)) || (b.dataset.id === 'set' && ui.tab === 'alarm')));
   if (!VIEWS[ui.tab]) ui.tab = 'cal';
-  const app = $('#app'), key = [ui.who, ui.liTab, ui.cpTab, ui.ntTab].join('|'), sub = t => SUBS.includes(t);
+  const app = $('#app'), key = [ui.who, ui.liTab, ui.cpTab, ui.ntTab, ui.mlTab, ui.mlScope].join('|'), sub = t => SUBS.includes(t);
   const fx = ui.tab !== seen.tab ? (sub(ui.tab) && !sub(seen.tab) ? 'fx-r' : sub(seen.tab) && ui.tab === 'cal' ? 'fx-l' : 'fx-up') : key !== seen.key && ui.tab !== 'cal' ? 'fx-fade' : '';
   seen.tab = ui.tab; seen.key = key;
-  app.innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote })[ui.tab]();
+  app.innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, menu: viewMenu, set: viewSet, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote })[ui.tab]();
   app.classList.remove('fx-r', 'fx-l', 'fx-up', 'fx-fade');
   if (fx && seen.ready) { void app.offsetWidth; app.classList.add(fx); }
   seen.ready = true; ui.fx = null;
@@ -413,7 +414,7 @@ function alarmDesc(a) {
   return `${sh ? sh + ' 근무' : '근무 무관'} ${sh ? (a.cond === 'or' ? '또는' : '이면서') : '·'} ${dw} · ${{ 0: '당일', '-1': '전날', 1: '다음날' }[a.day]}`;
 }
 function viewAlarm() {
-  return `<div class="top"><div class="title" style="text-align:left;padding-left:6px">알람</div><button class="pri fit" data-act="alarm-new">+ 알람</button></div>
+  return `<div class="top"><button class="ghost" data-act="tab" data-id="set" aria-label="뒤로">←</button><div class="title">알람</div><button class="pri fit" data-act="alarm-new">+ 알람</button></div>
   <div class="card"><label class="chk"><input type="checkbox" data-ch="set" data-k="alarms" ${S.settings.alarms ? 'checked' : ''}>알람 사용</label>
     <div class="sub">이 앱이 열려 있을 때 알림이 옵니다. 완전히 닫혀 있으면 울리지 않습니다.</div>
     <button style="margin-top:8px" data-act="alarm-test">테스트 알림 보내기</button></div>
@@ -453,7 +454,8 @@ function viewSet() {
   <div class="card"><h2>연장근무 종류</h2><div class="list">${S.otTypes.map(x => `<div><span class="grow">${esc(x.name)}</span><button class="ghost danger fit" data-act="ot-del" data-id="${x.id}" aria-label="삭제">✕</button></div>`).join('')}</div>
     <div class="row"><input id="otName" placeholder="이름 (예: 휴일 연장)"><button class="fit pri" data-act="ot-add">추가</button></div></div>
   <div class="card"><h2>화면</h2>
-    <div class="row">${sel('firstTab', '첫 화면', [['cal', '달력'], ['now', '오늘'], ['alarm', '알람']])}${sel('theme', '화면 모드', [['auto', '기기 설정'], ['light', '라이트'], ['dark', '다크']])}</div>
+    <button style="width:100%;margin-bottom:10px" data-act="tab" data-id="alarm">⏰ 알람 · 메모 알림 설정</button>
+    <div class="row">${sel('firstTab', '첫 화면', [['cal', '달력'], ['now', '오늘'], ['menu', '메뉴']])}${sel('theme', '화면 모드', [['auto', '기기 설정'], ['light', '라이트'], ['dark', '다크']])}</div>
     <div class="row">${sel('shape', '근무 배지 모양', [['square', '네모'], ['circle', '원']])}${sel('fontScale', '근무 글자 크기', [[1, '1'], [2, '2'], [3, '3']])}</div>
     <div class="row">${sel('textSize', '앱 글자 크기', [[0, '아주 작게'], [1, '작게'], [2, '보통 (기본)'], [3, '크게'], [4, '더 크게'], [5, '아주 크게']])}<div></div></div></div>
   <div class="card"><h2>달력</h2>
@@ -695,6 +697,7 @@ function flatOf(s) {
   (s.coupons || []).forEach(c => put('k_' + c.id, c));
   (s.items || []).forEach(x => put('i_' + x.id, x));
   (s.notes || []).forEach(x => put('n_' + x.id, x));
+  (s.meals || []).forEach(x => put('f_' + x.id, x));
   return f;
 }
 const saveMeta = () => { try { localStorage.setItem(MKEY, JSON.stringify(meta)); } catch (e) { /* 저장 공간 부족 */ } };
@@ -736,6 +739,15 @@ function applyKey(k, v) {
       if (!/^#[0-9a-f]{6}$/i.test(m.color)) m.color = COLORS[0];
       if (!isObj(m.repeat)) m.repeat = { kind: 'none', ids: [], dows: [] };
       if (i >= 0) S.memos[i] = m; else S.memos.push(m);
+    }
+  }
+  else if (h === 'f') {
+    S.meals = S.meals || [];
+    const id = k.slice(2), i = S.meals.findIndex(x => x.id === id);
+    if (gone) { if (i >= 0) S.meals.splice(i, 1); }
+    else if (isObj(v) && v.id === id && isStr(v.name) && isDate(v.date)) {
+      const x = { id, date: v.date, meal: MTIME.some(t => t[0] === v.meal) ? v.meal : 'd', name: v.name.slice(0, 100), cat: MCAT.some(c => c[0] === v.cat) ? v.cat : 'etc', shop: isStr(v.shop) ? v.shop.slice(0, 100) : '', how: MHOW.some(t => t[0] === v.how) ? v.how : '', who: WHO[v.who] ? v.who : 'all', at: +v.at || 0 };
+      if (i >= 0) S.meals[i] = x; else S.meals.push(x);
     }
   }
   else if (h === 'n') {
@@ -1029,6 +1041,87 @@ function cpRemove(ids) {
   save();
 }
 const cpById = id => (S.coupons || []).find(c => c.id === id);
+/* ===== 메뉴 (그날 먹은 것 기록) ===== */
+const MCAT = [['kr', '한식', '#e8590c'], ['cn', '중식', '#e03131'], ['jp', '일식', '#1971c2'], ['ws', '양식', '#2f9e44'], ['bs', '분식', '#f08c00'], ['ck', '치킨', '#a61e4d'], ['pz', '피자', '#c2255c'], ['cf', '카페', '#7048e8'], ['etc', '기타', '#868e96']];
+const MTIME = [['b', '아침'], ['l', '점심'], ['d', '저녁'], ['n', '야식']], MHOW = [['home', '집밥'], ['out', '외식'], ['dlv', '배달']];
+// 이름으로 분류를 짐작한다 (앞쪽 분류가 먼저)
+const MKW = [['ck', ['치킨', '닭강정', '통닭']], ['pz', ['피자']],
+  ['cn', ['짜장', '짬뽕', '탕수', '마라', '훠궈', '양꼬치', '볶음밥', '딤섬', '꿔바로우', '유린기', '깐풍']],
+  ['jp', ['초밥', '스시', '라멘', '돈까스', '돈카츠', '우동', '소바', '덮밥', '규동', '사시미', '텐동', '오마카세', '회']],
+  ['bs', ['떡볶이', '김밥', '순대', '튀김', '라면', '어묵', '만두', '쫄면']],
+  ['cf', ['커피', '라떼', '아메리카노', '케이크', '빵', '디저트', '빙수', '스무디', '와플', '도넛']],
+  ['ws', ['파스타', '스테이크', '버거', '샐러드', '리조또', '브런치', '샌드위치', '타코', '커리', '카레']],
+  ['kr', ['찌개', '국밥', '비빔', '불고기', '갈비', '삼겹', '냉면', '칼국수', '백반', '보쌈', '족발', '국수', '전골', '쌈', '제육', '김치', '된장', '곱창', '죽', '수육', '탕', '국', '밥']]];
+const mcat = id => MCAT.find(c => c[0] === id) || MCAT[MCAT.length - 1];
+const mealGuess = name => (MKW.find(([, ws]) => ws.some(w => name.includes(w))) || ['etc'])[0];
+const mealsAll = () => (S.meals || []).filter(whoOk);
+const mealsOn = ds => mealsAll().filter(x => x.date === ds).sort((a, b) => MTIME.findIndex(t => t[0] === a.meal) - MTIME.findIndex(t => t[0] === b.meal) || a.at - b.at);
+const mealNow = () => { const h = new Date().getHours(); return h < 10 ? 'b' : h < 15 ? 'l' : h < 21 ? 'd' : 'n'; };
+const md = ds => { const d = parse(ds); return `${d.getMonth() + 1}.${d.getDate()}`; };
+function mealPush(name, meal) {
+  const prev = (S.meals || []).filter(x => x.name === name).sort((a, b) => b.at - a.at)[0], id = uid() + uid();
+  (S.meals = S.meals || []).push({ id, date: ui.sel, meal, name, cat: prev ? prev.cat : mealGuess(name), shop: prev ? prev.shop : '', how: prev ? prev.how : '', who: ui.who, at: Date.now() });
+  ui.fx = id; save();
+}
+function viewMenu() {
+  const byCat = ui.mlTab === 'cat', ws = S.settings.weekStart, tds = ymd(new Date()), mk = `${ui.y}-${pad(ui.m + 1)}-`;
+  const tabs = `<div class="who">${whoChips(ui.who, 'who')}</div><div class="card mlcard"><div class="subtabs" style="margin:0 0 8px">${[['', '달력'], ['cat', '분류별']].map(([k, t]) => `<button class="${(byCat ? 'cat' : '') === k ? 'on' : ''}" data-act="meal-tab" data-id="${k}">${t}</button>`).join('')}</div>`;
+  if (byCat) {
+    const all = ui.mlScope === 'all', list = mealsAll().filter(x => all || x.date.startsWith(mk));
+    const how = MHOW.map(([k, n]) => `${n} ${list.filter(x => x.how === k).length}`).join(' · ');
+    const body = MCAT.map(([id, n, col]) => {
+      const g = {}; list.filter(x => x.cat === id).forEach(x => { const o = g[x.name] = g[x.name] || { n: 0, last: '' }; o.n++; if (x.date > o.last) o.last = x.date; });
+      const names = Object.keys(g).sort((a, b) => g[b].n - g[a].n || g[b].last.localeCompare(g[a].last)); if (!names.length) return null;
+      const tot = names.reduce((t, k) => t + g[k].n, 0);
+      return [tot, `<h3 class="lih"><i class="mdot" style="background:${col}"></i>${n} · ${tot}번</h3><div class="lis">${names.map(k => `<div class="li"><span class="grow">${esc(k)}</span><span class="sub fit">마지막 ${md(g[k].last)}</span><b class="fit mlx">${g[k].n}번</b></div>`).join('')}</div>`];
+    }).filter(Boolean).sort((a, b) => b[0] - a[0]).map(x => x[1]).join('');
+    return `${monthNav()}${tabs}<div class="chips" style="margin-bottom:6px">${[['', `${ui.m + 1}월`], ['all', '전체 기간']].map(([k, t]) => `<button class="chip plain ${(all ? 'all' : '') === k ? 'cur' : ''}" data-act="meal-scope" data-id="${k}">${t}</button>`).join('')}</div>
+      ${list.length ? `<div class="sub">모두 ${list.length}번 · ${how}</div>${body}` : '<div class="sub" style="padding:14px 0;text-align:center">기록이 없습니다</div>'}</div>`;
+  }
+  const first = new Date(ui.y, ui.m, 1), blanks = (first.getDay() - ws + 7) % 7;
+  const dow = Array.from({ length: 7 }, (_, i) => { const w = (i + ws) % 7; return `<div class="dow" style="${w === 0 ? 'color:var(--red)' : w === 6 ? 'color:var(--blue)' : ''}">${DOW[w]}</div>`; }).join('');
+  const cells = monthDates(ui.y, ui.m).map(d => {
+    const ds = ymd(d), ms = mealsOn(ds), red = d.getDay() === 0 || (S.settings.holidays && holidayName(d));
+    return `<div class="mc ${ds === ui.sel ? 'sel' : ''} ${ds === tds ? 'tdy' : ''}" data-act="meal-pick" data-id="${ds}"><div class="n" style="${red ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''}">${d.getDate()}</div>${ms.slice(0, 3).map(x => `<div class="mn" style="background:${mcat(x.cat)[2]}">${esc(x.name)}</div>`).join('')}${ms.length > 3 ? `<div class="mmore">+${ms.length - 3}</div>` : ''}</div>`;
+  }).join('');
+  const sd = parse(ui.sel), day = mealsOn(ui.sel), cnt = {};
+  mealsAll().forEach(x => { cnt[x.name] = (cnt[x.name] || 0) + 1; });
+  const fav = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).slice(0, 8), cur = ui.mlMeal || mealNow();
+  return `${monthNav()}${tabs}<div class="mg">${dow}${'<div></div>'.repeat(blanks)}${cells}</div></div>
+  <div class="card mlcard"><h3 class="lih" style="margin-top:0">${sd.getMonth() + 1}월 ${sd.getDate()}일 (${DOW[sd.getDay()]})${ui.sel === tds ? ' · 오늘' : ''}</h3>
+    <div class="lis">${day.map(x => `<div class="li ${ui.fx === x.id ? 'fx-new' : ''}" data-act="meal-edit" data-id="${x.id}" style="cursor:pointer"><span class="tag fit">${MTIME.find(t => t[0] === x.meal)[1]}</span><span class="grow">${esc(x.name)}${x.shop ? ` <span class="sub">${esc(x.shop)}</span>` : ''}</span>${x.how ? `<span class="sub fit">${MHOW.find(t => t[0] === x.how)[1]}</span>` : ''}<span class="tag fit" style="background:${mcat(x.cat)[2]};color:#fff">${mcat(x.cat)[1]}</span></div>`).join('') || '<div class="sub" style="padding:8px 0">기록이 없습니다</div>'}</div>
+    <div class="row" style="margin-top:8px"><select class="fit" data-ch="ml-meal" id="mlMeal" aria-label="끼니">${MTIME.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('')}</select><input id="mlText" maxlength="100" enterkeyhint="done" placeholder="먹은 것 (예: 김치찌개)"><button class="fit pri" data-act="meal-add">추가</button></div>
+    ${fav.length ? `<div class="chips" style="margin-top:8px">${fav.map(k => `<button class="chip plain" data-act="meal-quick" data-id="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}</div>`;
+}
+function mealModal() {
+  const x = draft, opt = (list, cur) => list.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('');
+  modal(`<h2>먹은 것</h2><input id="meName" maxlength="100" value="${esc(x.name)}" placeholder="메뉴 이름">
+    <div class="row" style="margin-top:8px"><div><label>날짜</label><input type="date" id="meDate" value="${esc(x.date)}"></div><div><label>끼니</label><select id="meMeal">${opt(MTIME, x.meal)}</select></div></div>
+    <div class="row" style="margin-top:8px"><div><label>분류</label><select id="meCat">${opt(MCAT, x.cat)}</select></div><div><label>어떻게</label><select id="meHow">${opt([['', '선택 안 함'], ...MHOW], x.how)}</select></div></div>
+    <label>가게 (선택)</label><input id="meShop" maxlength="100" value="${esc(x.shop)}">
+    <div class="who in"><span class="sub">누가</span>${whoChips(x.who, 'meal-who')}</div>
+    <div class="row" style="margin-top:16px"><button class="danger fit" data-act="meal-del">삭제</button><button data-act="close">취소</button><button class="pri" data-act="meal-save">저장</button></div>`);
+}
+const MEAL_ACT = {
+  'meal-tab': id => { ui.mlTab = id; },
+  'meal-scope': id => { ui.mlScope = id; },
+  'meal-pick': id => { ui.sel = id; },
+  'meal-add': () => {
+    const el = $('#mlText'), text = el.value.trim();
+    if (!text) { el.focus(); return false; }
+    mealPush(text, $('#mlMeal').value); render(); $('#mlText').focus(); return false;
+  },
+  'meal-quick': id => { mealPush(id, $('#mlMeal').value); },
+  'meal-edit': id => { const x = (S.meals || []).find(m => m.id === id); return x ? openDraft('meal', { ...x }, mealModal) : false; },
+  'meal-who': id => { draft.who = id; document.querySelectorAll('#dlg .who button').forEach(b => b.classList.toggle('on', b.dataset.id === id)); return false; },
+  'meal-save': () => {
+    const name = $('#meName').value.trim(), x = (S.meals || []).find(m => m.id === draft.id);
+    if (!name) { toast('메뉴 이름을 입력하세요'); return false; }
+    if (x) { Object.assign(x, { name, date: $('#meDate').value || x.date, meal: $('#meMeal').value, cat: $('#meCat').value, how: $('#meHow').value, shop: $('#meShop').value.trim(), who: draft.who }); save(); }
+    closeModal();
+  },
+  'meal-del': () => { if (!confirm('이 기록을 삭제할까요?')) return false; S.meals = (S.meals || []).filter(m => m.id !== draft.id); save(); closeModal(); },
+};
 /* ===== 휴지통 (장보기·할 일·메모장): 지운 것을 7일 동안 둔다 ===== */
 const BIN_DAYS = 7, DAY_MS = 864e5;
 const binLeft = x => Math.max(1, Math.ceil((x.del + BIN_DAYS * DAY_MS - Date.now()) / DAY_MS));
@@ -1370,12 +1463,14 @@ const ACT = {
   ...LIST_ACT,
   ...NOTE_ACT,
   ...BIN_ACT,
+  ...MEAL_ACT,
 };
 const CH = {
   ed: el => { ui.ed = el.value; if (ui.who !== 'all') { ui.who = el.value; S.settings.view = el.value; store(); } },
   mine: el => { S.settings.mine = el.value; ui.ed = ''; store(); },
   q: el => { ui.q = el.value; },
   nq: el => { ui.nq = el.value; },
+  'ml-meal': el => { ui.mlMeal = el.value; return false; },
   label: el => { ui.label = el.value; },
   ot: el => { const d = dayData(); d.ot = d.ot || {}; const v = Math.max(0, +el.value || 0); if (v) d.ot[el.dataset.id] = v; else delete d.ot[el.dataset.id]; cleanDay(); save(); },
   monthMemo: el => { const k = `${ui.y}-${pad(ui.m + 1)}`; if (el.value.trim()) S.monthMemo[k] = el.value; else delete S.monthMemo[k]; save(); return false; },
@@ -1398,6 +1493,7 @@ document.addEventListener('click', e => {
   if (ACT[el.dataset.act](el.dataset.id, el.dataset.x) !== false) render();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.id === 'liText') { e.preventDefault(); ACT['li-add'](); } });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.id === 'mlText') { e.preventDefault(); ACT['meal-add'](); } });
 document.addEventListener('change', e => {
   const el = e.target.closest('[data-ch]');
   if (!el) return;
