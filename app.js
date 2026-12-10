@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-5'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-6'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -61,6 +61,7 @@ function defaults() {
     alarms: [],      // { id,time,on,shiftIds,dows,cond,day,memo }
     leaveTypes: [{ id: 'L1', name: '연차', days: 1, paid: true }, { id: 'L2', name: '반차', days: 0.5, paid: true }, { id: 'L3', name: '병가', days: 0, paid: false }],
     otTypes: [{ id: 'ot1', name: '오버타임 1', rate: 1.5 }, { id: 'ot2', name: '오버타임 2', rate: 2 }],
+    items: [],       // 장보기·할 일: { id,list(shop|todo),who,text,done(끝낸 때, 아니면 0),at }
     coupons: [],     // { id,name,shop,exp,code,memo,img(사진 판 번호, 없으면 0),used(사용한 때, 아니면 0),at }
     settings: {
       weekStart: 0, lunar: true, lunarAlways: false, holidays: true, theme: 'auto', firstTab: 'cal', sixWeeks: false, showPayday: true, showMonthMemo: true,
@@ -262,8 +263,8 @@ function badge(id, quiet) {
 function render() {
   const r = document.documentElement, st = S.settings;
   r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15); r.style.setProperty('--ts', TS[st.textSize] || TS[2]);
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && ['rep', 'memos', 'coupon'].includes(ui.tab))));
-  $('#app').innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos, coupon: viewCoupon })[ui.tab]();
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && ['rep', 'memos', 'coupon', 'list'].includes(ui.tab))));
+  $('#app').innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos, coupon: viewCoupon, list: viewList })[ui.tab]();
   const pg = $('#pager'); if (pg) { pg.style.transition = 'none'; pg.style.height = $('#grid').offsetHeight + 'px'; }
   fitDayList();
   const d = $('#dlg');
@@ -309,6 +310,7 @@ function monthPanel(y, m, cur) {
       if (st.showChanged && ds in cal.overrides && cal.pattern && (cal.overrides[ds] || null) !== patternShift(cal, ds)) changed = true;
     }
     const ms = memosOn(ds);
+    if (cpOn(ds).length) stk += '🎟️';
     if (ms.length) bd += `<span class="dots">${ms.slice(0, 5).map(m => `<i style="background:${esc(m.color)}"></i>`).join('')}</span>`;
     cells += `<div class="${cls}" data-act="pick" data-id="${ds}">
       <div class="hd"><span class="n">${d.getDate()}</span>${st.showWeekNo && i % 7 === 0 ? `<span class="wk">${weekNo(d)}주</span>` : ''}<span class="rt">${hn ? esc(hn) : showL ? (l.leap ? '윤' : '') + l.m + '.' + l.d : ''}</span></div>
@@ -345,7 +347,7 @@ function dayList() {
   const extra = [lt && esc(lt.name), ot && '연장 ' + ot + '시간', day.sticker && esc(day.sticker)].filter(Boolean).join(' · ');
   return `<div class="dlh"><b>${d.getMonth() + 1}. ${d.getDate()}. ${DOW[d.getDay()]}</b><span class="sub">음력 ${l.leap ? '윤' : ''}${l.m}. ${l.d}.${hn ? ' · ' + esc(hn) : ''}</span><button class="fit" data-act="memo-new">+ 메모</button></div>
   <div class="dl" data-act="day-open"><div class="dlt">근무</div><i style="background:${t ? esc(t.color) : 'var(--line)'}"></i><div class="dlb"><b>${t ? esc(t.name) : '근무 없음'}</b>${t && !t.off ? `<div class="sub">${t.start} ~ ${t.end}</div>` : ''}${extra ? `<div class="sub">${extra}</div>` : ''}</div></div>
-  ${ms.map(m => `<div class="dl" data-act="memo-edit" data-id="${m.id}"><div class="dlt">${m.allDay ? '종일' : esc(m.start) + (m.end ? `<span>${esc(m.end)}</span>` : '')}</div><i style="background:${esc(m.color)}"></i><div class="dlb"><b class="${m.todo && m.done && m.done[ds] ? 'done' : ''}">${esc(m.text)}</b><div class="sub">${m.who === 'all' ? '함께' : WHO[m.who]}${m.label ? ' · ' + esc(m.label) : ''}${m.repeat && m.repeat.kind !== 'none' ? ' · 반복' : ''}</div></div></div>`).join('') || '<div class="dl none"><div class="sub">메모가 없습니다</div></div>'}`;
+  ${ms.map(m => `<div class="dl" data-act="memo-edit" data-id="${m.id}"><div class="dlt">${m.allDay ? '종일' : esc(m.start) + (m.end ? `<span>${esc(m.end)}</span>` : '')}</div><i style="background:${esc(m.color)}"></i><div class="dlb"><b class="${m.todo && m.done && m.done[ds] ? 'done' : ''}">${esc(m.text)}</b><div class="sub">${m.who === 'all' ? '함께' : WHO[m.who]}${m.label ? ' · ' + esc(m.label) : ''}${m.repeat && m.repeat.kind !== 'none' ? ' · 반복' : ''}</div></div></div>`).join('') || (cpOn(ds).length ? '' : '<div class="dl none"><div class="sub">메모가 없습니다</div></div>')}${cpRows(ds)}`;
 }
 function dayPanel(cal) {
   const d = parse(ui.sel), ds = ui.sel, cur = shiftOf(cal, ds), day = D(cal.id)[ds] || {}, all = false;
@@ -368,7 +370,7 @@ function dayPanel(cal) {
     if (!ui.edit) h += `<h3>근태</h3><div class="chips">${S.leaveTypes.map(x => `<button class="chip plain ${day.leave === x.id ? 'on' : ''}" data-act="set-leave" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div>
       <h3>연장근무 (시간)</h3>${S.otTypes.map(o => `<div class="row" style="margin-bottom:6px"><span>${esc(o.name)}</span><input type="number" min="0" step="0.5" class="fit" style="width:100px" data-ch="ot" data-id="${o.id}" value="${esc((day.ot || {})[o.id] || '')}" placeholder="0" aria-label="${esc(o.name)} 시간"></div>`).join('')}`;
   } else {
-    h += `<div class="list">${memosOn(ds).map(m => memoHtml(m, ds)).join('') || '<div class="sub">메모가 없습니다</div>'}</div><button class="pri" style="width:100%;margin-top:8px" data-act="memo-new">+ 새 메모</button>`;
+    h += `<div class="list">${memosOn(ds).map(m => memoHtml(m, ds)).join('') || (cpOn(ds).length ? '' : '<div class="sub">메모가 없습니다</div>')}</div>${cpRows(ds)}<button class="pri" style="width:100%;margin-top:8px" data-act="memo-new">+ 새 메모</button>`;
   }
   return h + '</div>';
 }
@@ -708,6 +710,7 @@ function flatOf(s) {
   for (const [k, v] of Object.entries(s.monthMemo)) put('q_' + k, v);
   put('lt', s.leaveTypes); put('ot', s.otTypes);
   (s.coupons || []).forEach(c => put('k_' + c.id, c));
+  (s.items || []).forEach(x => put('i_' + x.id, x));
   return f;
 }
 const saveMeta = () => { try { localStorage.setItem(MKEY, JSON.stringify(meta)); } catch (e) { /* 저장 공간 부족 */ } };
@@ -749,6 +752,15 @@ function applyKey(k, v) {
       if (!/^#[0-9a-f]{6}$/i.test(m.color)) m.color = COLORS[0];
       if (!isObj(m.repeat)) m.repeat = { kind: 'none', ids: [], dows: [] };
       if (i >= 0) S.memos[i] = m; else S.memos.push(m);
+    }
+  }
+  else if (h === 'i') {
+    S.items = S.items || [];
+    const id = k.slice(2), i = S.items.findIndex(x => x.id === id);
+    if (gone) { if (i >= 0) S.items.splice(i, 1); }
+    else if (isObj(v) && v.id === id && isStr(v.text)) {
+      const x = { id, list: v.list === 'todo' ? 'todo' : 'shop', who: WHO[v.who] ? v.who : 'all', text: v.text.slice(0, 200), done: +v.done || 0, at: +v.at || 0 };
+      if (i >= 0) S.items[i] = x; else S.items.push(x);
     }
   }
   else if (h === 'k') {
@@ -958,6 +970,10 @@ function pickImage(cb) {
   };
   f.click();
 }
+// 그 날이 유효기간 마지막 날인 쿠폰 (지금 고른 사람 기준)
+const cpOn = (ds, who = ui.who) => (S.coupons || []).filter(c => !c.used && c.exp === ds && (who === 'all' || cpWho(c) === 'all' || cpWho(c) === who));
+const cpRows = ds => cpOn(ds).map(c => `<div class="dl" data-act="cp-open" data-id="${c.id}"><div class="dlt">쿠폰</div><i style="background:var(--red)"></i><div class="dlb"><b>🎟️ ${esc(c.name)}</b><div class="sub">이 날까지 사용${c.shop ? ' · ' + esc(c.shop) : ''}</div></div></div>`).join('');
+const cpSoon = () => (S.coupons || []).filter(c => { const n = c.used ? null : cpLeft(c); return n !== null && n >= 0 && n <= 3; });
 const cpLeft = c => c.exp ? dayDiff(new Date(), parse(c.exp)) : null;
 function cpDday(c) {
   const n = cpLeft(c);
@@ -1020,6 +1036,45 @@ function cpRemove(ids) {
   save();
 }
 const cpById = id => (S.coupons || []).find(c => c.id === id);
+/* ===== 장보기 · 할 일 ===== */
+const liShown = () => (S.items || []).filter(x => x.list === (ui.liTab === 'todo' ? 'todo' : 'shop') && (ui.who === 'all' || x.who === 'all' || x.who === ui.who));
+function viewList() {
+  const todo = ui.liTab === 'todo', n = k => (S.items || []).filter(x => x.list === k && !x.done && (ui.who === 'all' || x.who === 'all' || x.who === ui.who)).length;
+  const all = liShown(), open = all.filter(x => !x.done).sort((a, b) => a.at - b.at), done = all.filter(x => x.done).sort((a, b) => b.done - a.done);
+  const row = x => `<div class="li ${x.done ? 'done' : ''}"><input type="checkbox" class="fit" data-ch="li-done" data-id="${x.id}" ${x.done ? 'checked' : ''} aria-label="완료"><span class="grow" data-act="li-edit" data-id="${x.id}">${esc(x.text)}</span><span class="tag fit">${x.who === 'all' ? '함께' : WHO[x.who]}</span></div>`;
+  return `${backBar('장보기 · 할 일')}
+  <div class="who">${whoChips(ui.who, 'who')}</div>
+  <div class="card"><div class="subtabs" style="margin:0 0 10px">${[['shop', `🛒 장보기 ${n('shop') || ''}`], ['todo', `✅ 할 일 ${n('todo') || ''}`]].map(([k, t]) => `<button class="${(todo ? 'todo' : 'shop') === k ? 'on' : ''}" data-act="li-tab" data-id="${k}">${t}</button>`).join('')}</div>
+    <div class="row"><input id="liText" maxlength="200" enterkeyhint="done" placeholder="${todo ? '할 일을 적고 추가' : '살 것을 적고 추가 (예: 우유 2개)'}"><button class="fit pri" data-act="li-add">추가</button></div>
+    <div class="lis">${open.map(row).join('') || `<div class="sub" style="padding:14px 0;text-align:center">${todo ? '할 일이 없습니다' : '살 것이 없습니다'}</div>`}</div>
+    ${done.length ? `<h3>끝낸 것 ${done.length}</h3><div class="lis">${done.map(row).join('')}</div><button style="width:100%;margin-top:10px" data-act="li-clear">끝낸 것 지우기</button>` : ''}</div>`;
+}
+const LIST_ACT = {
+  'li-tab': id => { ui.liTab = id; },
+  'li-add': () => {
+    const el = $('#liText'), text = el.value.trim();
+    if (!text) { el.focus(); return false; }
+    (S.items = S.items || []).push({ id: uid() + uid(), list: ui.liTab === 'todo' ? 'todo' : 'shop', who: ui.who, text, done: 0, at: Date.now() });
+    save(); render(); $('#liText').focus(); return false;
+  },
+  'li-edit': id => {
+    const x = (S.items || []).find(i => i.id === id); if (!x) return false;
+    draft = { ...x }; draftKind = 'item';
+    modal(`<h2>${x.list === 'todo' ? '할 일' : '장보기'} 수정</h2><input id="liEdit" maxlength="200" value="${esc(x.text)}">
+      <div class="who in"><span class="sub">누구 것</span>${whoChips(x.who, 'li-who')}</div>
+      <div class="row" style="margin-top:16px"><button class="danger fit" data-act="li-del">삭제</button><button data-act="close">취소</button><button class="pri" data-act="li-save">저장</button></div>`);
+    return false;
+  },
+  'li-who': id => { draft.who = id; draft.text = $('#liEdit').value; document.querySelectorAll('#dlg .who button').forEach(b => b.classList.toggle('on', b.dataset.id === id)); return false; },
+  'li-save': () => {
+    const text = $('#liEdit').value.trim(), x = (S.items || []).find(i => i.id === draft.id);
+    if (!text) { toast('내용을 입력하세요'); return false; }
+    if (x) { x.text = text; x.who = draft.who; save(); }
+    closeModal();
+  },
+  'li-del': () => { S.items = (S.items || []).filter(i => i.id !== draft.id); save(); closeModal(); },
+  'li-clear': () => { const ids = liShown().filter(x => x.done).map(x => x.id); S.items = S.items.filter(x => !ids.includes(x.id)); save(); },
+};
 const COUPON_ACT = {
   'cp-tab': id => { ui.cpTab = id; },
   'cp-new': () => { draftImg = undefined; return openDraft('coupon', { id: uid() + uid(), who: memoWho(), name: '', shop: '', exp: '', code: '', memo: '', img: 0, used: 0, at: Date.now() }, couponModal); },
@@ -1102,7 +1157,7 @@ const ACT = {
   tab: id => { ui.tab = id; ui.sheet = false; if ($('#dlg').open) closeModal(); },
   month: id => { if (ui.tab === 'cal' && $('#track')) { slide(+id); return false; } shiftMonth(+id); },
   today: () => goto(new Date()),
-  pick: id => { goto(parse(id)); if (ui.tab === 'cal' && !ui.edit && !ui.split) { ui.sheet = true; if (memosOn(id).length) ui.dayTab = 'memo'; } },
+  pick: id => { goto(parse(id)); if (ui.tab === 'cal' && !ui.edit && !ui.split) { ui.sheet = true; if (memosOn(id).length || cpOn(id).length) ui.dayTab = 'memo'; } },
   'day-open': () => { ui.sheet = true; ui.dayTab = 'shift'; },
   day: id => goto(addDays(parse(ui.sel), +id)),
   'goto-day': id => { goto(parse(id)); ui.tab = 'cal'; ui.dayTab = 'memo'; ui.sheet = true; },
@@ -1111,12 +1166,13 @@ const ACT = {
   'rep-tab': id => { ui.repTab = id; },
   'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; ui.split = false; ui.tab = 'cal'; closeModal(); },
   'menu-open': () => {
-    const nCp = (S.coupons || []).filter(c => !c.used).length;
+    const nCp = (S.coupons || []).filter(c => !c.used).length, nSoon = cpSoon().length, nLi = (S.items || []).filter(x => !x.done).length;
     modal(`<h2>태린라이프 <span class="sub" style="font-weight:400">버전 ${VER}</span></h2>
       <h3>기능</h3>
       <div class="list mods">
         <div data-act="tab" data-id="cal"><span class="fit">🗓️</span><span class="grow"><b>근무 캘린더</b></span></div>
-        <div data-act="tab" data-id="coupon"><span class="fit">🎟️</span><span class="grow"><b>쿠폰함</b><div class="sub">기프티콘·쿠폰 보관</div></span><span class="sub fit">${nCp ? nCp + '장' : ''}</span></div>
+        <div data-act="tab" data-id="coupon"><span class="fit">🎟️</span><span class="grow"><b>쿠폰함</b><div class="sub">${nSoon ? `<span style="color:var(--red)">3일 안 만료 ${nSoon}장</span>` : '기프티콘·쿠폰 보관'}</div></span><span class="sub fit">${nCp ? nCp + '장' : ''}</span></div>
+        <div data-act="tab" data-id="list"><span class="fit">🛒</span><span class="grow"><b>장보기 · 할 일</b><div class="sub">같이 보는 체크 목록</div></span><span class="sub fit">${nLi ? nLi + '개' : ''}</span></div>
       </div>
       <button style="width:100%;margin-top:12px" data-act="close">닫기</button>`);
     return false;
@@ -1254,6 +1310,7 @@ const ACT = {
   reset: () => { if (!confirm('모든 근무표와 메모가 삭제됩니다.' + (SY ? ' 함께 보는 상대 폰에서도 지워집니다.' : '') + ' 초기화할까요?')) return false; const who = S.settings.mine; S = defaults(); S.settings.mine = who; save(); },
   ...SYNC_ACT,
   ...COUPON_ACT,
+  ...LIST_ACT,
 };
 const CH = {
   ed: el => { ui.ed = el.value; if (ui.who !== 'all') { ui.who = el.value; S.settings.view = el.value; store(); } },
@@ -1263,6 +1320,7 @@ const CH = {
   ot: el => { const d = dayData(); d.ot = d.ot || {}; const v = Math.max(0, +el.value || 0); if (v) d.ot[el.dataset.id] = v; else delete d.ot[el.dataset.id]; cleanDay(); save(); },
   monthMemo: el => { const k = `${ui.y}-${pad(ui.m + 1)}`; if (el.value.trim()) S.monthMemo[k] = el.value; else delete S.monthMemo[k]; save(); return false; },
   todo: el => { const m = S.memos.find(x => x.id === el.dataset.id); m.done = m.done || {}; if (el.checked) m.done[el.dataset.x] = true; else delete m.done[el.dataset.x]; save(); },
+  'li-done': el => { const x = (S.items || []).find(i => i.id === el.dataset.id); if (x) { x.done = el.checked ? Date.now() : 0; save(); } },
   'alarm-on': el => { S.alarms.find(a => a.id === el.dataset.id).on = el.checked; save(); },
   'memo-rep': el => { syncMemo(); draft.repeat.kind = el.value; memoModal(); return false; },
   set: el => {
@@ -1279,6 +1337,7 @@ document.addEventListener('click', e => {
   if (swallow && el.closest('#pager, #daylist, .handle')) return; // 끌어서 넘긴 직후의 탭은 무시
   if (ACT[el.dataset.act](el.dataset.id, el.dataset.x) !== false) render();
 });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.id === 'liText') { e.preventDefault(); ACT['li-add'](); } });
 document.addEventListener('change', e => {
   const el = e.target.closest('[data-ch]');
   if (!el) return;
@@ -1339,6 +1398,9 @@ function boot() {
   checkJoinLink();
   if (SY) { track(); syncStart(); }
   if (!S.settings.mine && !$('#dlg').open) askMine();
+  // 곧 만료되는 쿠폰은 하루에 한 번 알려 준다
+  const soon = cpSoon().length, tdy = ymd(new Date());
+  if (soon && localStorage.getItem(KEY + '.cpnote') !== tdy) { localStorage.setItem(KEY + '.cpnote', tdy); setTimeout(() => toast(`🎟️ 3일 안에 만료되는 쿠폰이 ${soon}장 있습니다`), 800); }
   // 지워진 쿠폰의 사진이 폰에 남아 있으면 정리한다
   idbDo('readonly', st => st.getAllKeys()).then(ks => { const ids = new Set((S.coupons || []).map(c => c.id)); for (const k of ks) if (!ids.has(k)) idbDo('readwrite', st => st.delete(k)).catch(() => {}); }).catch(() => {});
   alarmTick(); setInterval(alarmTick, 20000);

@@ -214,3 +214,10 @@ html{overscroll-behavior-y:contain}
 .cpimg.big{background:#fff}
 .cpimg.big img{max-height:none;width:100%}
 .cpcode{margin-top:10px;font-family:ui-monospace,Consolas,monospace;font-size:calc(17px*var(--ts));letter-spacing:1px;text-align:center;padding:10px;border:1px dashed var(--line);border-radius:10px;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
+
+/* ===== 장보기 · 할 일 ===== */
+.li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.li:last-child{border-bottom:0}
+.li input[type=checkbox]{width:20px;height:20px}
+.li .grow{cursor:pointer;overflow-wrap:anywhere}
+.li.done .grow{text-decoration:line-through;color:var(--sub)}
