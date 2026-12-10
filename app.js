@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-6'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-7'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -231,6 +231,8 @@ function weekNo(d) { // ISO 주차
 }
 
 /* ===== 메모 ===== */
+const lunarMemo = new Map();
+function lunarOf(ds) { let v = lunarMemo.get(ds); if (!v) { v = lunar(parse(ds)); lunarMemo.set(ds, v); } return v; }
 function memoOn(m, ds) {
   if (m.date === ds) return true;
   const r = m.repeat;
@@ -239,6 +241,8 @@ function memoOn(m, ds) {
   if (r.kind === 'shift') return (r.ids || []).includes(shiftOf(me(), ds));
   if (r.kind === 'dow') return (r.dows || []).includes(d.getDay());
   if (r.kind === 'date') return d.getDate() === parse(m.date).getDate();
+  if (r.kind === 'year') { const o = parse(m.date); return d.getMonth() === o.getMonth() && d.getDate() === o.getDate(); }
+  if (r.kind === 'lyear') { const o = lunarOf(m.date), l = lunarOf(ds); return !l.leap && l.m === o.m && l.d === o.d; } // 음력 생일·제사: 윤달은 건너뛴다
   return false;
 }
 const memosOn = (ds, who = ui.who) => S.memos.filter(m => (who === 'all' || m.who === 'all' || m.who === who) && memoOn(m, ds)).sort((a, b) => (a.allDay ? '' : a.start).localeCompare(b.allDay ? '' : b.start));
@@ -534,8 +538,8 @@ function memoModal() {
     <div class="row" style="margin-top:8px"><label class="chk"><input type="checkbox" id="mTodo" ${m.todo ? 'checked' : ''}>할 일</label><label class="chk"><input type="checkbox" id="mAll" ${m.allDay ? 'checked' : ''}>하루 종일</label></div>
     <div class="row"><div><label>날짜</label><input type="date" id="mDate" value="${esc(m.date)}"></div><div><label>시작</label><input type="time" id="mStart" value="${esc(m.start)}"></div><div><label>종료</label><input type="time" id="mEnd" value="${esc(m.end)}"></div></div>
     <div class="row"><div><label>알림</label><select id="mAlarm">${[['', '없음'], ['0', '정시'], ['10', '10분 전'], ['30', '30분 전'], ['60', '1시간 전']].map(([v, n]) => `<option value="${v}" ${String(m.alarm ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
-      <div><label>반복</label><select data-ch="memo-rep">${[['none', '반복 안 함'], ['shift', '근무에 반복'], ['dow', '요일에 반복'], ['date', '날짜에 반복(매월)']].map(([v, n]) => `<option value="${v}" ${r.kind === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
-    ${r.kind === 'shift' ? `<label>반복할 근무</label><div class="chips">${typeChips(r.ids, 'memo-rep-type')}</div>` : r.kind === 'dow' ? `<label>반복할 요일</label>${dowChips(r.dows, 'memo-rep-dow')}` : ''}
+      <div><label>반복</label><select data-ch="memo-rep">${[['none', '반복 안 함'], ['shift', '근무에 반복'], ['dow', '요일에 반복'], ['date', '날짜에 반복(매월)'], ['year', '매년 반복 (양력)'], ['lyear', '매년 반복 (음력)']].map(([v, n]) => `<option value="${v}" ${r.kind === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
+    ${r.kind === 'shift' ? `<label>반복할 근무</label><div class="chips">${typeChips(r.ids, 'memo-rep-type')}</div>` : r.kind === 'dow' ? `<label>반복할 요일</label>${dowChips(r.dows, 'memo-rep-dow')}` : r.kind === 'year' ? `<div class="sub" style="margin-top:6px">매년 ${parse(m.date).getMonth() + 1}월 ${parse(m.date).getDate()}일에 표시됩니다.</div>` : r.kind === 'lyear' ? `<div class="sub" style="margin-top:6px">매년 음력 ${lunarOf(m.date).m}월 ${lunarOf(m.date).d}일에 표시됩니다. 위 날짜에는 올해 양력 날짜를 넣어 주세요.</div>` : ''}
     <div class="row" style="margin-top:16px">${!isNew ? '<button class="danger fit" data-act="memo-del">삭제</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="memo-save">저장</button></div>`);
 }
 function syncMemo() {
