@@ -303,3 +303,36 @@ button:active,.chip:active{transform:scale(.95)}
 .mth{width:34px;height:34px;border-radius:7px;object-fit:cover;background:var(--bg)}
 .mc{position:relative}
 .mcam{position:absolute;top:4px;right:3px;width:5px;height:5px;border-radius:50%;background:var(--pri)}
+
+/* ===== 메뉴: 사진 위주 ===== */
+.mc{height:76px;min-height:0;padding:2px 1px;background:transparent}
+.mc.ph{background:var(--bg)}
+.mcp{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:6px}
+.mc.ph .n{position:relative;margin:0 0 0 1px;color:#fff!important;text-shadow:0 0 3px rgba(0,0,0,.9),0 1px 2px rgba(0,0,0,.8)}
+.mc.ph.tdy .n{text-shadow:none}
+.mt{font-size:calc(9.5px*var(--ts));line-height:1.25;color:var(--sub);text-align:center;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;word-break:break-all;padding:1px 1px 0}
+.me{cursor:pointer;margin-bottom:12px}
+.mep{display:block;width:100%;max-height:320px;object-fit:cover;border-radius:12px;background:var(--bg)}
+.met{padding:6px 2px 0;font-weight:500;overflow-wrap:anywhere}
+.me:not(:has(.mep)) .met{padding:8px 10px;background:var(--bg);border-radius:10px}
+.mpend{display:flex;align-items:center;gap:8px;margin-top:8px}
+.mpend img{width:56px;height:56px;object-fit:cover;border-radius:8px}
+.mpend .grow{flex:1}
+.mlrow>button:first-child{padding:8px 10px}
+
+/* ===== 메뉴: 앨범형 ===== */
+.mg{gap:3px}
+.mc{height:auto;aspect-ratio:3/4;border-radius:8px}
+.mcp{border-radius:6px}
+.mcn{position:absolute;right:2px;bottom:2px;min-width:15px;height:15px;line-height:15px;border-radius:8px;background:rgba(0,0,0,.6);color:#fff;font-size:calc(9px*var(--ts));text-align:center;padding:0 3px}
+button.mcam{position:static;width:100%;height:auto;border-radius:10px;padding:12px;font-weight:500;background:var(--pri);border-color:var(--pri)}
+.mlrow>button:first-child{padding:8px 12px}
+.alb{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.al{position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--bg);cursor:pointer}
+.alp{width:100%;height:100%;object-fit:cover;display:block}
+.alc{position:absolute;left:0;right:0;bottom:0;padding:14px 5px 4px;font-size:calc(10.5px*var(--ts));color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.65));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.alc b{font-weight:600}
+.mes{margin-top:10px}
+.mes.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.mes.two .me{margin-bottom:4px}
+.mes.two .mep{aspect-ratio:1;max-height:none}

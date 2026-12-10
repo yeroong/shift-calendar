@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-19'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-21'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -62,7 +62,7 @@ function defaults() {
     leaveTypes: [{ id: 'L1', name: '연차', days: 1, paid: true }, { id: 'L2', name: '반차', days: 0.5, paid: true }, { id: 'L3', name: '병가', days: 0, paid: false }],
     otTypes: [{ id: 'ot1', name: '오버타임 1', rate: 1.5 }, { id: 'ot2', name: '오버타임 2', rate: 2 }],
     items: [],       // 장보기·할 일: { id,list(shop|todo),who,text,done(끝낸 때, 아니면 0),at }
-    meals: [],       // 먹은 것: { id,date,meal(b|l|d|n),name,cat,shop,how(home|out|dlv|''),who,at }
+    meals: [],       // 함께 먹은 것: { id,date,text(한 줄 메모),img(사진 판 번호, 없으면 0),at }
     notes: [],       // 공용 메모장: { id,who,title,body,pin,at,upd }
     coupons: [],     // { id,name,shop,exp,code,memo,img(사진 판 번호, 없으면 0),used(사용한 때, 아니면 0),at }
     settings: {
@@ -278,6 +278,7 @@ function render() {
   r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15); r.style.setProperty('--ts', TS[st.textSize] || TS[2]);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && ['memos', 'coupon', 'list', 'note'].includes(ui.tab)) || (b.dataset.id === 'set' && ui.tab === 'alarm')));
   if (!VIEWS[ui.tab]) ui.tab = 'cal';
+  if (mealDirty) { mealDirty = false; mealMigrate(); }
   const app = $('#app'), key = [ui.who, ui.liTab, ui.cpTab, ui.ntTab, ui.mlTab, ui.mlScope].join('|'), sub = t => SUBS.includes(t);
   const fx = ui.tab !== seen.tab ? (sub(ui.tab) && !sub(seen.tab) ? 'fx-r' : sub(seen.tab) && ui.tab === 'cal' ? 'fx-l' : 'fx-up') : key !== seen.key && ui.tab !== 'cal' ? 'fx-fade' : '';
   seen.tab = ui.tab; seen.key = key;
@@ -745,8 +746,11 @@ function applyKey(k, v) {
     S.meals = S.meals || [];
     const id = k.slice(2), i = S.meals.findIndex(x => x.id === id);
     if (gone) { if (i >= 0) S.meals.splice(i, 1); delete cpImg[id]; idbDo('readwrite', st => st.delete(id)).catch(() => {}); }
-    else if (isObj(v) && v.id === id && isStr(v.name) && isDate(v.date)) {
-      const x = { id, date: v.date, meal: MTIME.some(t => t[0] === v.meal) ? v.meal : 'd', name: v.name.slice(0, 100), cat: MCAT.some(c => c[0] === v.cat) ? v.cat : 'etc', shop: isStr(v.shop) ? v.shop.slice(0, 100) : '', how: MHOW.some(t => t[0] === v.how) ? v.how : '', who: WHO[v.who] ? v.who : 'all', at: +v.at || 0, img: +v.img || 0 };
+    else if (isObj(v) && v.id === id && isDate(v.date) && (isStr(v.text) || isStr(v.name))) {
+      // text 가 없으면 아직 예전 버전인 폰이 올린 기록: 받아 두었다가 한 줄 메모로 합친다
+      const x = isStr(v.text) ? { id, date: v.date, text: v.text.slice(0, 300), img: +v.img || 0, at: +v.at || 0, who: 'all' }
+        : { id, date: v.date, meal: isStr(v.meal) ? v.meal : 'd', name: v.name.slice(0, 100), img: +v.img || 0, at: +v.at || 0 };
+      if (!isStr(v.text)) mealDirty = true;
       if (i >= 0) S.meals[i] = x; else S.meals.push(x);
     }
   }
@@ -1041,129 +1045,152 @@ function cpRemove(ids) {
   save();
 }
 const cpById = id => (S.coupons || []).find(c => c.id === id);
-/* ===== 메뉴 (그날 먹은 것 기록) ===== */
+/* ===== 메뉴 (그날 함께 먹은 것 기록) =====
+   기록 하나 = 날짜 + 한 줄 메모("김치찌개, 알탕") + 사진 한 장. 끼니·분류·사람은 나누지 않는다.
+   '자주 먹은 것'은 메모를 쉼표로 나눠 이름으로 분류를 짐작해서 센다. */
 const MCAT = [['kr', '한식', '#e8590c'], ['cn', '중식', '#e03131'], ['jp', '일식', '#1971c2'], ['ws', '양식', '#2f9e44'], ['bs', '분식', '#f08c00'], ['ck', '치킨', '#a61e4d'], ['pz', '피자', '#c2255c'], ['cf', '카페', '#7048e8'], ['etc', '기타', '#868e96']];
-const MTIME = [['b', '아침'], ['l', '점심'], ['d', '저녁'], ['n', '야식']], MHOW = [['home', '집밥'], ['out', '외식'], ['dlv', '배달'], ['take', '포장'], ['kit', '밀키트']];
+const MTIME = [['b', '아침'], ['l', '점심'], ['d', '저녁'], ['n', '야식']];
 // 이름으로 분류를 짐작한다 (앞쪽 분류가 먼저)
 const MKW = [['ck', ['치킨', '닭강정', '통닭']], ['pz', ['피자']],
-  ['cn', ['짜장', '짬뽕', '탕수', '마라', '훠궈', '양꼬치', '볶음밥', '딤섬', '꿔바로우', '유린기', '깐풍']],
-  ['jp', ['초밥', '스시', '라멘', '돈까스', '돈카츠', '우동', '소바', '덮밥', '규동', '사시미', '텐동', '오마카세', '회']],
-  ['bs', ['떡볶이', '김밥', '순대', '튀김', '라면', '어묵', '만두', '쫄면']],
+  ['cn', ['짜장', '짬뽕', '탕수', '마라', '훠궈', '양꼬치', '딤섬', '꿔바로우', '유린기', '깐풍']],
+  ['kr', ['김치볶음밥', '회무침', '물회', '육회', '숙회']],
+  ['jp', ['초밥', '스시', '라멘', '돈까스', '돈카츠', '우동', '소바', '덮밥', '규동', '사시미', '텐동', '오마카세', '샤브', '회']],
+  ['bs', ['떡볶이', '김밥', '순대', '튀김', '라면', '어묵', '만두', '쫄면', '핫도그']],
   ['cf', ['커피', '라떼', '아메리카노', '케이크', '빵', '디저트', '빙수', '스무디', '와플', '도넛']],
-  ['ws', ['파스타', '스테이크', '버거', '샐러드', '리조또', '브런치', '샌드위치', '타코', '커리', '카레']],
-  ['kr', ['찌개', '국밥', '비빔', '불고기', '갈비', '삼겹', '냉면', '칼국수', '백반', '보쌈', '족발', '국수', '전골', '쌈', '제육', '김치', '된장', '곱창', '죽', '수육', '탕', '국', '밥']]];
+  ['ws', ['파스타', '스테이크', '버거', '샐러드', '리조또', '브런치', '샌드위치', '타코', '커리', '카레', '등갈비', '폭립']],
+  ['cn', ['볶음밥']],
+  ['kr', ['찌개', '국밥', '비빔', '불고기', '갈비', '삼겹', '냉면', '칼국수', '백반', '보쌈', '족발', '국수', '전골', '쌈', '제육', '김치', '된장', '곱창', '막창', '닭발', '죽', '수육', '구이', '백숙', '찜', '볶음', '탕', '국', '밥']]];
 const mcat = id => MCAT.find(c => c[0] === id) || MCAT[MCAT.length - 1];
 const mealGuess = name => (MKW.find(([, ws]) => ws.some(w => name.includes(w))) || ['etc'])[0];
-const mealsAll = () => (S.meals || []).filter(whoOk);
-const mealsOn = ds => mealsAll().filter(x => x.date === ds).sort((a, b) => MTIME.findIndex(t => t[0] === a.meal) - MTIME.findIndex(t => t[0] === b.meal) || a.at - b.at);
-const mealNow = () => { const h = new Date().getHours(); return h < 10 ? 'b' : h < 15 ? 'l' : h < 21 ? 'd' : 'n'; };
+const dishes = t => String(t).split(/[,，、·\/]+/).map(x => x.trim()).filter(Boolean);
+const mealsAll = () => (S.meals || []).filter(x => isStr(x.text));
+const mealsOn = ds => mealsAll().filter(x => x.date === ds).sort((a, b) => a.at - b.at);
 const md = ds => { const d = parse(ds); return `${d.getMonth() + 1}.${d.getDate()}`; };
-function mealPush(name, meal) {
-  const prev = (S.meals || []).filter(x => x.name === name).sort((a, b) => b.at - a.at)[0], id = uid() + uid();
-  (S.meals = S.meals || []).push({ id, date: ui.sel, meal, name, cat: prev ? prev.cat : mealGuess(name), shop: prev ? prev.shop : '', how: prev ? prev.how : '', who: ui.who, at: Date.now() });
-  ui.fx = id; save();
+let mealDirty = true;
+function mealImgPut(id, v, d) { cpImg[id] = { v, d, t: Date.now() }; idbDo('readwrite', st => st.put({ v, d }, id)).then(() => { qSet('.imgup', [...qGet('.imgup'), id]); flushImgs(); }, () => toast('사진을 이 폰에 저장하지 못했습니다')); }
+function mealImgDrop(id) { delete cpImg[id]; idbDo('readwrite', st => st.delete(id)).catch(() => {}); qSet('.imgup', qGet('.imgup').filter(k => k !== id)); if (SY) qSet('.imgdel', [...qGet('.imgdel'), id]); }
+// 예전 방식(메뉴 하나에 기록 하나, 끼니·분류 따로)을 한 줄 메모로 합친다. 두 폰이 각자 해도 결과가 같게 한다
+function mealMigrate() {
+  const old = (S.meals || []).filter(x => !isStr(x.text)); if (!old.length) return;
+  const g = {}, drop = new Set(), made = new Map(), ord = m => Math.max(0, MTIME.findIndex(t => t[0] === m));
+  old.forEach(x => { const k = x.date + '|' + (x.meal || ''); (g[k] = g[k] || []).push(x); });
+  Object.values(g).forEach(list => {
+    list.sort((a, b) => (a.at - b.at) || (a.id < b.id ? -1 : 1));
+    const keep = list.find(x => x.img) || list[0];
+    const text = [...new Set(list.map(x => String(x.name || '').trim()).filter(Boolean))].join(', ').slice(0, 300);
+    list.forEach(x => { if (x !== keep) { drop.add(x.id); if (x.img) mealImgDrop(x.id); } });
+    made.set(keep.id, { id: keep.id, date: keep.date, text, img: keep.img || 0, at: ord(list[0].meal), who: 'all' });
+  });
+  S.meals = S.meals.filter(x => !drop.has(x.id)).map(x => made.get(x.id) || x);
+  save();
 }
 function viewMenu() {
-  const byCat = ui.mlTab === 'cat', ws = S.settings.weekStart, tds = ymd(new Date()), mk = `${ui.y}-${pad(ui.m + 1)}-`;
-  const tabs = `<div class="who">${whoChips(ui.who, 'who')}</div><div class="card mlcard"><div class="subtabs" style="margin:0 0 8px">${[['', '달력'], ['cat', '분류별']].map(([k, t]) => `<button class="${(byCat ? 'cat' : '') === k ? 'on' : ''}" data-act="meal-tab" data-id="${k}">${t}</button>`).join('')}</div>`;
-  if (byCat) {
-    const all = ui.mlScope === 'all', list = mealsAll().filter(x => all || x.date.startsWith(mk));
-    const how = MHOW.map(([k, n]) => `${n} ${list.filter(x => x.how === k).length}`).join(' · ');
+  const stat = ui.mlTab === 'cat', album = ui.mlTab === 'album', ws = S.settings.weekStart, tds = ymd(new Date()), mk = `${ui.y}-${pad(ui.m + 1)}-`;
+  const tabs = `<div class="card mlcard"><div class="subtabs" style="margin:0 0 8px">${[['', '달력'], ['album', '앨범'], ['cat', '자주 먹은 것']].map(([k, t]) => `<button class="${(ui.mlTab || '') === k ? 'on' : ''}" data-act="meal-tab" data-id="${k}">${t}</button>`).join('')}</div>`;
+  if (stat) {
+    const all = ui.mlScope === 'all', list = mealsAll().filter(x => all || x.date.startsWith(mk)), g = {};
+    list.forEach(x => dishes(x.text).forEach(n => { const o = g[n] = g[n] || { n: 0, last: '' }; o.n++; if (x.date > o.last) o.last = x.date; }));
     const body = MCAT.map(([id, n, col]) => {
-      const g = {}; list.filter(x => x.cat === id).forEach(x => { const o = g[x.name] = g[x.name] || { n: 0, last: '' }; o.n++; if (x.date > o.last) o.last = x.date; });
-      const names = Object.keys(g).sort((a, b) => g[b].n - g[a].n || g[b].last.localeCompare(g[a].last)); if (!names.length) return null;
+      const names = Object.keys(g).filter(k => mealGuess(k) === id).sort((a, b) => g[b].n - g[a].n || g[b].last.localeCompare(g[a].last)); if (!names.length) return null;
       const tot = names.reduce((t, k) => t + g[k].n, 0);
       return [tot, `<h3 class="lih"><i class="mdot" style="background:${col}"></i>${n} · ${tot}번</h3><div class="lis">${names.map(k => `<div class="li"><span class="grow">${esc(k)}</span><span class="sub fit">마지막 ${md(g[k].last)}</span><b class="fit mlx">${g[k].n}번</b></div>`).join('')}</div>`];
     }).filter(Boolean).sort((a, b) => b[0] - a[0]).map(x => x[1]).join('');
     return `${monthNav()}${tabs}<div class="chips" style="margin-bottom:6px">${[['', `${ui.m + 1}월`], ['all', '전체 기간']].map(([k, t]) => `<button class="chip plain ${(all ? 'all' : '') === k ? 'cur' : ''}" data-act="meal-scope" data-id="${k}">${t}</button>`).join('')}</div>
-      ${list.length ? `<div class="sub">모두 ${list.length}번 · ${how}</div>${body}` : '<div class="sub" style="padding:14px 0;text-align:center">기록이 없습니다</div>'}</div>`;
+      ${list.length ? `<div class="sub">기록 ${list.length}개 · 분류는 이름을 보고 자동으로 나눕니다</div>${body}` : '<div class="sub" style="padding:14px 0;text-align:center">기록이 없습니다</div>'}</div>`;
+  }
+  const pic = (x, cls) => `<img class="${cls}" data-cp="${x.id}" alt="" ${cpSrc(x) ? `src="${cpSrc(x)}"` : 'hidden'}>`;
+  if (album) {
+    const list = mealsAll().filter(x => x.img && x.date.startsWith(mk)).sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
+    return `${monthNav()}${tabs}${list.length ? `<div class="alb">${list.map(x => `<div class="al" data-act="meal-edit" data-id="${x.id}">${pic(x, 'alp')}<div class="alc"><b>${md(x.date)}</b>${x.text ? ' ' + esc(x.text) : ''}</div></div>`).join('')}</div>` : '<div class="sub" style="padding:14px 0;text-align:center">이 달에 올린 사진이 없습니다</div>'}</div>`;
   }
   const first = new Date(ui.y, ui.m, 1), blanks = (first.getDay() - ws + 7) % 7;
   const dow = Array.from({ length: 7 }, (_, i) => { const w = (i + ws) % 7; return `<div class="dow" style="${w === 0 ? 'color:var(--red)' : w === 6 ? 'color:var(--blue)' : ''}">${DOW[w]}</div>`; }).join('');
   const cells = monthDates(ui.y, ui.m).map(d => {
-    const ds = ymd(d), ms = mealsOn(ds), red = d.getDay() === 0 || (S.settings.holidays && holidayName(d));
-    return `<div class="mc ${ds === ui.sel ? 'sel' : ''} ${ds === tds ? 'tdy' : ''}" data-act="meal-pick" data-id="${ds}"><div class="n" style="${red ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''}">${d.getDate()}</div>${ms.slice(0, 3).map(x => `<div class="mn" style="background:${mcat(x.cat)[2]}">${esc(x.name)}</div>`).join('')}${ms.length > 3 ? `<div class="mmore">+${ms.length - 3}</div>` : ''}${ms.some(x => x.img) ? '<i class="mcam"></i>' : ''}</div>`;
+    const ds = ymd(d), ms = mealsOn(ds), ph = ms.find(x => x.img), nph = ms.filter(x => x.img).length, red = d.getDay() === 0 || (S.settings.holidays && holidayName(d));
+    return `<div class="mc ${ph ? 'ph' : ''} ${ds === ui.sel ? 'sel' : ''} ${ds === tds ? 'tdy' : ''}" data-act="meal-pick" data-id="${ds}">${ph ? pic(ph, 'mcp') : ''}<div class="n" style="${red ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''}">${d.getDate()}</div>${ph && nph > 1 ? `<span class="mcn">${nph}</span>` : ''}${!ph && ms.length ? `<div class="mt">${esc(ms.map(x => x.text).join(', '))}</div>` : ''}</div>`;
   }).join('');
   const sd = parse(ui.sel), day = mealsOn(ui.sel), cnt = {};
-  mealsAll().forEach(x => { cnt[x.name] = (cnt[x.name] || 0) + 1; });
-  const fav = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).slice(0, 8), cur = ui.mlMeal || mealNow();
+  mealsAll().forEach(x => dishes(x.text).forEach(n => { cnt[n] = (cnt[n] || 0) + 1; }));
+  const fav = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).slice(0, 8);
   return `${monthNav()}${tabs}<div class="mg">${dow}${'<div></div>'.repeat(blanks)}${cells}</div></div>
-  <div class="card mlcard"><h3 class="lih" style="margin-top:0">${sd.getMonth() + 1}월 ${sd.getDate()}일 (${DOW[sd.getDay()]})${ui.sel === tds ? ' · 오늘' : ''}</h3>
-    <div class="lis">${day.map(x => `<div class="li ${ui.fx === x.id ? 'fx-new' : ''}" data-act="meal-edit" data-id="${x.id}" style="cursor:pointer"><span class="tag fit">${MTIME.find(t => t[0] === x.meal)[1]}</span>${x.img ? `<img class="mth fit" data-cp="${x.id}" alt="" ${cpSrc(x) ? `src="${cpSrc(x)}"` : 'hidden'}>` : ''}<span class="grow">${esc(x.name)}${x.shop ? ` <span class="sub">${esc(x.shop)}</span>` : ''}</span>${x.how ? `<span class="sub fit">${MHOW.find(t => t[0] === x.how)[1]}</span>` : ''}<span class="tag fit" style="background:${mcat(x.cat)[2]};color:#fff">${mcat(x.cat)[1]}</span></div>`).join('') || '<div class="sub" style="padding:8px 0">기록이 없습니다</div>'}</div>
-    <div class="row mlrow" style="margin-top:8px"><select class="fit" data-ch="ml-meal" id="mlMeal" aria-label="끼니">${MTIME.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('')}</select><input id="mlText" maxlength="100" enterkeyhint="done" placeholder="먹은 것 (예: 김치찌개)"><button class="fit pri" data-act="meal-add">추가</button></div>
-    ${fav.length ? `<div class="chips" style="margin-top:8px">${fav.map(k => `<button class="chip plain" data-act="meal-quick" data-id="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}
+  <div class="card mlcard"><h3 class="lih" style="margin:0 0 6px">${sd.getMonth() + 1}월 ${sd.getDate()}일 (${DOW[sd.getDay()]})${ui.sel === tds ? ' · 오늘' : ''}</h3>
+    <button class="pri mcam" data-act="meal-cam">📷 사진 올리기</button>
+    <div class="mes ${day.length > 1 ? 'two' : ''}">${day.map(x => `<div class="me ${ui.fx === x.id ? 'fx-new' : ''}" data-act="meal-edit" data-id="${x.id}">${x.img ? pic(x, 'mep') : ''}<div class="met">${esc(x.text) || '<span class="sub">눌러서 메뉴 적기</span>'}</div></div>`).join('') || '<div class="sub" style="padding:4px 0 2px">아직 올린 사진이 없습니다</div>'}</div>
+    <div class="row mlrow" style="margin-top:10px"><input id="mlText" maxlength="300" enterkeyhint="done" placeholder="사진 없이 메뉴만 적기 (예: 김치찌개, 알탕)"><button class="fit" data-act="meal-add">추가</button></div>
+    ${fav.length ? `<div class="chips" style="margin-top:8px">${fav.map(k => `<button class="chip plain" data-act="meal-chip" data-id="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}
     <button class="ghost sub" style="margin-top:8px;padding-left:0" data-act="meal-bulk">여러 개 한꺼번에 넣기</button></div>`;
 }
 function mealModal() {
-  const x = draft, opt = (list, cur) => list.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('');
-  const src = draftImg === undefined ? (x.img ? cpSrc(x) : '') : draftImg, has = draftImg === undefined ? !!x.img : !!draftImg;
+  const x = draft, src = draftImg === undefined ? (x.img ? cpSrc(x) : '') : draftImg, has = draftImg === undefined ? !!x.img : !!draftImg;
   modal(`<h2>먹은 것</h2>
-    <div class="cpimg">${has ? `<img ${draftImg === undefined ? `data-cp="${x.id}"` : ''} alt="음식 사진" ${src ? `src="${src}"` : 'hidden'}>` : '<div class="sub">사진 없음</div>'}</div>
+    <div class="cpimg big">${has ? `<img ${draftImg === undefined ? `data-cp="${x.id}"` : ''} alt="음식 사진" ${src ? `src="${src}"` : 'hidden'}>` : '<div class="sub">사진 없음</div>'}</div>
     <div class="row" style="margin-bottom:10px"><button data-act="meal-photo">📷 사진 ${has ? '바꾸기' : '넣기'}</button>${has ? '<button class="fit" data-act="meal-unphoto">사진 빼기</button>' : ''}</div>
-    <input id="meName" maxlength="100" value="${esc(x.name)}" placeholder="메뉴 이름">
-    <div class="row" style="margin-top:8px"><div><label>날짜</label><input type="date" id="meDate" value="${esc(x.date)}"></div><div><label>끼니</label><select id="meMeal">${opt(MTIME, x.meal)}</select></div></div>
-    <div class="row" style="margin-top:8px"><div><label>분류</label><select id="meCat">${opt(MCAT, x.cat)}</select></div><div><label>어떻게</label><select id="meHow">${opt([['', '선택 안 함'], ...MHOW], x.how)}</select></div></div>
-    <label>가게 (선택)</label><input id="meShop" maxlength="100" value="${esc(x.shop)}">
-    <div class="who in"><span class="sub">누가</span>${whoChips(x.who, 'meal-who')}</div>
+    <input id="meText" maxlength="300" value="${esc(x.text)}" placeholder="메뉴 (안 적어도 됩니다. 예: 김치찌개, 알탕)">
+    <label>날짜</label><input type="date" id="meDate" value="${esc(x.date)}">
     <div class="row" style="margin-top:16px"><button class="danger fit" data-act="meal-del">삭제</button><button data-act="close">취소</button><button class="pri" data-act="meal-save">저장</button></div>`);
 }
-// 한 줄에 하나: "2026-12-05 점심 중식 짬뽕 | 집밥" (분류와 | 뒤는 없어도 된다)
+function syncMeal() { Object.assign(draft, { text: $('#meText').value.trim(), date: $('#meDate').value || draft.date }); }
+// 한 줄에 하나: "2026-12-05 김치찌개, 알탕". 예전 형식("2026-12-05 저녁 한식 김치찌개 | 집밥")도 받아서 같은 날 같은 끼니끼리 한 줄로 합친다
 function mealParse(text) {
-  const out = [], bad = [];
+  const out = [], bad = [], idx = {};
   text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#')).forEach(line => {
-    const [main, tail = ''] = line.split('|').map(x => x.trim()), t = main.split(/\s+/);
-    const date = (t.shift() || '').replace(/[./]/g, '-'), mt = MTIME.find(x => x[1] === t[0]);
-    if (!isDate(date) || isNaN(parse(date)) || !mt) { bad.push(line); return; }
-    t.shift();
-    const ct = MCAT.find(x => x[1] === t[0]); if (ct) t.shift();
-    const name = t.join(' ').slice(0, 100), hw = MHOW.find(x => x[1] === tail);
-    if (!name) { bad.push(line); return; }
-    out.push({ date, meal: mt[0], name, cat: ct ? ct[0] : mealGuess(name), how: hw ? hw[0] : '', shop: '' });
+    const t = line.split('|')[0].trim().split(/\s+/), date = (t.shift() || '').replace(/[./]/g, '-');
+    if (!isDate(date) || isNaN(parse(date))) { bad.push(line); return; }
+    const mt = MTIME.find(x => x[1] === t[0]); if (mt) t.shift();
+    if (MCAT.some(x => x[1] === t[0]) && t.length > 1) t.shift();
+    const name = t.join(' ').trim(); if (!name) { bad.push(line); return; }
+    const key = mt ? date + '|' + mt[0] : '';
+    if (key && key in idx) { const o = out[idx[key]]; if (!dishes(o.text).includes(name)) o.text = (o.text + ', ' + name).slice(0, 300); }
+    else { if (key) idx[key] = out.length; out.push({ date, text: name.slice(0, 300), at: mt ? MTIME.indexOf(mt) : 9 }); }
   });
   return { out, bad };
 }
-function syncMeal() { Object.assign(draft, { name: $('#meName').value.trim(), date: $('#meDate').value || draft.date, meal: $('#meMeal').value, cat: $('#meCat').value, how: $('#meHow').value, shop: $('#meShop').value.trim() }); }
-function mealImgDrop(id) { delete cpImg[id]; idbDo('readwrite', st => st.delete(id)).catch(() => {}); qSet('.imgup', qGet('.imgup').filter(k => k !== id)); if (SY) qSet('.imgdel', [...qGet('.imgdel'), id]); }
 const MEAL_ACT = {
-  'meal-bulk': () => { modal(`<h2>여러 개 한꺼번에 넣기</h2><div class="sub">한 줄에 하나씩 <b>날짜 끼니 분류 메뉴</b> 순서로 적습니다. 분류는 빼도 됩니다.<br>예: 2026-12-05 점심 중식 짬뽕 | 집밥</div>
-    <textarea id="mbText" style="min-height:220px;margin-top:8px" placeholder="2026-12-05 점심 중식 짬뽕"></textarea>
+  'meal-tab': id => { ui.mlTab = id; },
+  'meal-scope': id => { ui.mlScope = id; },
+  'meal-pick': id => { ui.sel = id; },
+  'meal-cam': () => {
+    const date = ui.sel;
+    pickImage(img => {
+      const id = uid() + uid(), v = Date.now();
+      (S.meals = S.meals || []).push({ id, date, text: '', img: v, at: v, who: 'all' });
+      mealImgPut(id, v, img); ui.fx = id; save(); render(); toast('사진을 올렸습니다. 사진을 누르면 메뉴를 적을 수 있습니다');
+    });
+    return false;
+  },
+  'meal-chip': id => { const el = $('#mlText'), cur = dishes(el.value); if (!cur.includes(id)) el.value = [...cur, id].join(', '); el.focus(); return false; },
+  'meal-add': () => {
+    const el = $('#mlText'), text = el.value.trim();
+    if (!text) { el.focus(); return false; }
+    const id = uid() + uid();
+    (S.meals = S.meals || []).push({ id, date: ui.sel, text, img: 0, at: Date.now(), who: 'all' });
+    ui.fx = id; save(); render(); return false;
+  },
+  'meal-bulk': () => { modal(`<h2>여러 개 한꺼번에 넣기</h2><div class="sub">한 줄에 하루치씩 <b>날짜 먹은 것</b>을 적습니다.<br>예: 2026-12-05 김치찌개, 알탕</div>
+    <textarea id="mbText" style="min-height:220px;margin-top:8px" placeholder="2026-12-05 김치찌개, 알탕"></textarea>
     <div class="row" style="margin-top:12px"><button data-act="close">취소</button><button class="pri" data-act="meal-bulk-go">넣기</button></div>`); return false; },
   'meal-bulk-go': () => {
     const { out, bad } = mealParse($('#mbText').value); let n = 0, dup = 0;
     S.meals = S.meals || [];
     out.forEach((x, i) => {
-      if (S.meals.some(m => m.date === x.date && m.meal === x.meal && m.name === x.name)) { dup++; return; }
-      S.meals.push({ id: uid() + uid(), ...x, who: ui.who, at: Date.now() + i }); n++;
+      if (S.meals.some(m => m.date === x.date && m.text === x.text)) { dup++; return; }
+      S.meals.push({ id: uid() + uid(), date: x.date, text: x.text, img: 0, at: x.at * 1000 + i, who: 'all' }); n++;
     });
     if (!n && !dup) { toast(bad.length ? `읽을 수 있는 줄이 없습니다 (${bad.length}줄)` : '내용을 붙여 넣으세요'); return false; }
     if (n) save();
     if (out.length) { const last = out.map(x => x.date).sort().pop(), d = parse(last); ui.y = d.getFullYear(); ui.m = d.getMonth(); ui.sel = last; }
     closeModal(); toast(`${n}개 넣었습니다${dup ? ` · 이미 있는 것 ${dup}개 건너뜀` : ''}${bad.length ? ` · 못 읽은 줄 ${bad.length}개` : ''}`);
   },
-  'meal-tab': id => { ui.mlTab = id; },
-  'meal-scope': id => { ui.mlScope = id; },
-  'meal-pick': id => { ui.sel = id; },
-  'meal-add': () => {
-    const el = $('#mlText'), text = el.value.trim();
-    if (!text) { el.focus(); return false; }
-    mealPush(text, $('#mlMeal').value); render(); $('#mlText').focus(); return false;
-  },
-  'meal-quick': id => { mealPush(id, $('#mlMeal').value); },
   'meal-edit': id => { const x = (S.meals || []).find(m => m.id === id); draftImg = undefined; return x ? openDraft('meal', { ...x }, mealModal) : false; },
   'meal-photo': () => { syncMeal(); pickImage(d => { if (draftKind !== 'meal') return; draftImg = d; mealModal(); }); return false; },
   'meal-unphoto': () => { syncMeal(); draftImg = ''; mealModal(); return false; },
-  'meal-who': id => { draft.who = id; document.querySelectorAll('#dlg .who button').forEach(b => b.classList.toggle('on', b.dataset.id === id)); return false; },
   'meal-save': () => {
     syncMeal();
-    const x = (S.meals || []).find(m => m.id === draft.id), img = draftImg;
-    if (!draft.name) { toast('메뉴 이름을 입력하세요'); return false; }
+    const x = (S.meals || []).find(m => m.id === draft.id), img = draftImg, has = img === undefined ? !!draft.img : !!img;
+    if (!draft.text && !has) { toast('먹은 것을 적거나 사진을 넣으세요'); return false; }
     if (x) {
-      const { name, date, meal, cat, how, shop, who } = draft; Object.assign(x, { name, date, meal, cat, how, shop, who });
-      if (img !== undefined) {
-        x.img = img ? Date.now() : 0;
-        if (img) { cpImg[x.id] = { v: x.img, d: img, t: Date.now() }; const v = x.img, id = x.id; idbDo('readwrite', st => st.put({ v, d: img }, id)).then(() => { qSet('.imgup', [...qGet('.imgup'), id]); flushImgs(); }, () => toast('사진을 이 폰에 저장하지 못했습니다')); }
-        else mealImgDrop(x.id);
-      }
+      x.text = draft.text; x.date = draft.date;
+      if (img !== undefined) { x.img = img ? Date.now() : 0; if (img) mealImgPut(x.id, x.img, img); else mealImgDrop(x.id); }
       save();
     }
     closeModal();
@@ -1600,6 +1627,7 @@ addEventListener('resize', () => { if (ui.tab === 'cal' && !drag && !folding) fi
 function boot() {
   render();
   checkJoinLink();
+  for (const k in meta) { const m = meta[k]; if (m && m.x && isStr(m.j)) { try { applyKey(k, JSON.parse(m.j)); if (k in flatOf(S)) delete m.x; } catch (e) { /* 그대로 둔다 */ } } }
   if (SY) { track(); syncStart(); }
   if (!S.settings.mine && !$('#dlg').open) askMine();
   setTimeout(purgeBin, 15000); // 상대 폰에서 되돌린 것을 먼저 받아 온 뒤에 오래된 것을 지운다
