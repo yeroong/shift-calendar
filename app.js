@@ -1,6 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
+const VER = '12.10-2'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -1078,7 +1079,7 @@ const ACT = {
   'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; ui.split = false; closeModal(); },
   'menu-open': () => {
     const nCp = (S.coupons || []).filter(c => !c.used).length;
-    modal(`<h2>태린라이프</h2>
+    modal(`<h2>태린라이프 <span class="sub" style="font-weight:400">버전 ${VER}</span></h2>
       <h3>기능</h3>
       <div class="list mods">
         <div data-act="tab" data-id="cal"><span class="fit">🗓️</span><span class="grow"><b>근무 캘린더</b></span></div>
@@ -1312,7 +1313,14 @@ function boot() {
   // 지워진 쿠폰의 사진이 폰에 남아 있으면 정리한다
   idbDo('readonly', st => st.getAllKeys()).then(ks => { const ids = new Set((S.coupons || []).map(c => c.id)); for (const k of ks) if (!ids.has(k)) idbDo('readwrite', st => st.delete(k)).catch(() => {}); }).catch(() => {});
   alarmTick(); setInterval(alarmTick, 20000);
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    // 새 버전이 설치되면 한 번 자동으로 다시 불러와, 앱을 여러 번 껐다 켜지 않아도 되게 한다
+    const had = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had || reloaded || draft) return; reloaded = true; location.reload(); });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch(() => {});
+  }
 }
 window.__app = { get S() { return S; }, ui, shiftOf, holidaysOf, lunar, typeMinutes, dayInfo, stats, periodDates, memosOn, alarmMatches, dueAlarms, buildICS, flatOf, parseCode, cpImg, setDraftImg: d => { draftImg = d; }, sync: () => ({ SY, meta, syState }), parseICS, captureMonth, monthDates, newMemo, render, save, defaults, ACT };
 boot();
