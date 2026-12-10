@@ -262,11 +262,16 @@ function render() {
   r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15); r.style.setProperty('--ts', TS[st.textSize] || TS[2]);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && (ui.tab === 'rep' || ui.tab === 'memos'))));
   $('#app').innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos })[ui.tab]();
-  if (ui.anim) { ui.anim = false; if (ui.list) { const el = $('#agenda .today') || $('#agenda .sel'); if (el) el.scrollIntoView({ block: 'center' }); else scrollTo(0, 0); } }
   const pg = $('#pager'); if (pg) { pg.style.transition = 'none'; pg.style.height = $('#grid').offsetHeight + 'px'; }
+  fitDayList();
   const d = $('#dlg');
   if (ui.sheet && ui.tab === 'cal' && !ui.edit) { modal(dayPanel(curCal()) + '<button style="width:100%;margin-top:10px" data-act="close">닫기</button>'); modalKind = 'sheet'; d.classList.add('sheet'); }
   else if (modalKind === 'sheet') { ui.sheet = false; closeModal(); }
+}
+// 접힌 달력 아래 목록이 화면 나머지를 채우고 그 안에서만 스크롤되게 한다
+function fitDayList() {
+  const dl = $('#daylist'); if (!dl) return;
+  dl.style.height = ui.split ? Math.max(140, innerHeight - dl.getBoundingClientRect().top - parseFloat(getComputedStyle(document.body).paddingBottom)) + 'px' : '';
 }
 function monthNav(extra = '') {
   return `<div class="top">
@@ -302,6 +307,7 @@ function monthPanel(y, m, cur) {
       if (st.showChanged && ds in cal.overrides && cal.pattern && (cal.overrides[ds] || null) !== patternShift(cal, ds)) changed = true;
     }
     const ms = memosOn(ds);
+    if (ms.length) bd += `<span class="dots">${ms.slice(0, 5).map(m => `<i style="background:${esc(m.color)}"></i>`).join('')}</span>`;
     cells += `<div class="${cls}" data-act="pick" data-id="${ds}">
       <div class="hd"><span class="n">${d.getDate()}</span>${st.showWeekNo && i % 7 === 0 ? `<span class="wk">${weekNo(d)}주</span>` : ''}<span class="rt">${hn ? esc(hn) : showL ? (l.leap ? '윤' : '') + l.m + '.' + l.d : ''}</span></div>
       <div class="bd ${two ? 'two' : ''}">${bd}${stk ? `<span class="stk">${stk}</span>` : ''}${changed ? '<span class="chg"></span>' : ''}</div>
@@ -323,23 +329,21 @@ function viewCal() {
     <button class="ghost" data-act="share-open" aria-label="함께 보기 · 공유" title="함께 보기 · 공유">🔗</button>
     <button class="ghost" data-act="tab" data-id="rep" aria-label="보고서" title="보고서">📊</button></div>
   <div class="who">${[['all', '함께'], ['tw', '태원'], ['yr', '예린']].map(([k, n]) => `<button class="${ui.who === k ? 'on' : ''}" data-act="who" data-id="${k}">${n}</button>`).join('')}${syBadge()}</div>
-  ${ui.list ? `<button class="handle" data-act="list" aria-label="달력으로 보기" title="달력으로 보기"></button>${agenda()}` : `<div class="grid">${dow}</div>
-  <div id="pager" class="${ui.anim ? 'back' : ''}"><div id="track">${P(-1)}${P(0)}${P(1)}</div></div>
-  <button class="handle" data-act="list" aria-label="날짜별 목록으로 보기" title="날짜별 목록으로 보기"></button>`}
-  ${st.showMonthMemo ? `<input class="mmemo" data-ch="monthMemo" placeholder="월별 메모" aria-label="월별 메모" value="${esc(S.monthMemo[mk] || '')}">` : ''}
+  <div class="grid">${dow}</div>
+  <div id="pager" class="${ui.split ? 'fx' : ''}" style="--p:${ui.split ? 1 : 0}"><div id="track">${P(-1)}${P(0)}${P(1)}</div></div>
+  <button class="handle" data-act="split" aria-label="달력 접기 · 펴기" title="달력 접기 · 펴기"></button>
+  <div id="daylist" class="${ui.split ? '' : 'hid'}">${dayList()}</div>
+  ${st.showMonthMemo && !ui.split ? `<input class="mmemo" data-ch="monthMemo" placeholder="월별 메모" aria-label="월별 메모" value="${esc(S.monthMemo[mk] || '')}">` : ''}
   ${ui.edit ? dayPanel(cal) + '<button class="pri" style="margin:0 10px 10px;width:calc(100% - 20px)" data-act="edit-mode">빠른 입력 끝내기</button>' : ''}`;
 }
-// 날짜별 목록: 달력을 위로 올리면 한 달이 날짜순 요약으로 보인다
-function agenda() {
-  const tds = ymd(new Date()), cal = me(), st = S.settings;
-  return `<div id="agenda" class="${ui.anim ? 'in' : ''}">${monthDates(ui.y, ui.m).map(d => {
-    const ds = ymd(d), hn = holidayName(d), day = D(cal.id)[ds] || {}, ms = memosOn(ds);
-    const lt = S.leaveTypes.find(x => x.id === day.leave), ot = S.otTypes.reduce((a, o) => a + (+(day.ot || {})[o.id] || 0), 0);
-    const cls = ['ag', ds === tds && 'today', ds === ui.sel && 'sel', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', hn && 'hol'].filter(Boolean).join(' ');
-    return `<div class="${cls}" data-act="pick" data-id="${ds}"><div class="agd"><b>${d.getDate()}</b><span>${DOW[d.getDay()]}</span></div><div class="agb">${badge(shiftOf(cal, ds), true)}</div>
-      <div class="agm">${hn ? `<div class="hn">${esc(hn)}</div>` : ''}${lt || ot || day.sticker ? `<div class="agl"><span class="sub">${esc(day.sticker || '')} ${lt ? esc(lt.name) : ''}${ot ? ' 연장 ' + ot + 'h' : ''}</span></div>` : ''}
-      ${ms.map(m => `<div class="agl"><i style="background:${esc(m.color)}"></i><span>${esc(m.text)}</span><em>${m.allDay ? '' : esc(m.start) + ' · '}${m.who === 'all' ? '함께' : WHO[m.who]}</em></div>`).join('')}</div></div>`;
-  }).join('')}</div>`;
+// 달력을 위로 올려 접으면 아래에 보이는, 고른 날의 근무와 메모
+function dayList() {
+  const cal = me(), ds = ui.sel, d = parse(ds), hn = holidayName(d), l = lunar(d), day = D(cal.id)[ds] || {}, t = typeById(shiftOf(cal, ds)), ms = memosOn(ds);
+  const lt = S.leaveTypes.find(x => x.id === day.leave), ot = S.otTypes.reduce((a, o) => a + (+(day.ot || {})[o.id] || 0), 0);
+  const extra = [lt && esc(lt.name), ot && '연장 ' + ot + '시간', day.sticker && esc(day.sticker)].filter(Boolean).join(' · ');
+  return `<div class="dlh"><b>${d.getMonth() + 1}. ${d.getDate()}. ${DOW[d.getDay()]}</b><span class="sub">음력 ${l.leap ? '윤' : ''}${l.m}. ${l.d}.${hn ? ' · ' + esc(hn) : ''}</span><button class="fit" data-act="memo-new">+ 메모</button></div>
+  <div class="dl" data-act="day-open"><div class="dlt">근무</div><i style="background:${t ? esc(t.color) : 'var(--line)'}"></i><div class="dlb"><b>${t ? esc(t.name) : '근무 없음'}</b>${t && !t.off ? `<div class="sub">${t.start} ~ ${t.end}</div>` : ''}${extra ? `<div class="sub">${extra}</div>` : ''}</div></div>
+  ${ms.map(m => `<div class="dl" data-act="memo-edit" data-id="${m.id}"><div class="dlt">${m.allDay ? '종일' : esc(m.start) + (m.end ? `<span>${esc(m.end)}</span>` : '')}</div><i style="background:${esc(m.color)}"></i><div class="dlb"><b class="${m.todo && m.done && m.done[ds] ? 'done' : ''}">${esc(m.text)}</b><div class="sub">${m.who === 'all' ? '함께' : WHO[m.who]}${m.label ? ' · ' + esc(m.label) : ''}${m.repeat && m.repeat.kind !== 'none' ? ' · 반복' : ''}</div></div></div>`).join('') || '<div class="dl none"><div class="sub">메모가 없습니다</div></div>'}`;
 }
 function dayPanel(cal) {
   const d = parse(ui.sel), ds = ui.sel, cur = shiftOf(cal, ds), day = D(cal.id)[ds] || {}, all = false;
@@ -785,7 +789,7 @@ function syncStart() {
 // 입력 중인 화면을 건드리지 않도록, 글을 쓰고 있으면 잠시 뒤에 다시 그린다
 function renderLater() {
   clearTimeout(laterT);
-  const a = document.activeElement, busy = draft || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || drag || sliding;
+  const a = document.activeElement, busy = draft || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || drag || sliding || folding;
   if (busy) laterT = setTimeout(renderLater, 1500); else render();
 }
 function pull() {
@@ -896,19 +900,34 @@ function slide(dir) {
   tr.addEventListener('transitionend', e => { if (e.target === tr) done(); });
   setTimeout(done, 420);
 }
+// 달력 접기(1) · 펴기(0): --p 값을 0~1 로 움직여 칸 높이를 바꾼다
+const FOLD = 58; // 접혔을 때 한 칸 높이
+let folding = false;
+function setP(p) { const pg = $('#pager'); if (!pg) return; pg.style.setProperty('--p', p); pg.style.transition = 'none'; pg.style.height = $('#grid').offsetHeight + 'px'; }
+function foldStart() { const pg = $('#pager'), dl = $('#daylist'); pg.classList.add('fx'); dl.classList.remove('hid'); dl.style.height = ''; }
+function fold(to, from = ui.split ? 1 : 0) {
+  if (folding || !$('#pager')) return;
+  folding = true; foldStart();
+  const t0 = performance.now(), dur = 150 + 170 * Math.abs(to - from);
+  let over = false;
+  const end = () => { if (over) return; over = true; folding = false; ui.split = to === 1; scrollTo(0, 0); render(); };
+  const step = now => { if (over) return; const k = Math.min(1, (now - t0) / dur); setP(from + (to - from) * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(step); else end(); };
+  requestAnimationFrame(step); setTimeout(end, dur + 200);
+}
 const openDraft = (kind, obj, fn) => { draft = obj; draftKind = kind; fn(); return false; };
 const ACT = {
   noop: () => false,
   tab: id => { ui.tab = id; ui.sheet = false; if ($('#dlg').open) closeModal(); },
   month: id => { if (ui.tab === 'cal' && $('#track')) { slide(+id); return false; } shiftMonth(+id); },
   today: () => goto(new Date()),
-  pick: id => { goto(parse(id)); if (ui.tab === 'cal' && !ui.edit) { ui.sheet = true; if (memosOn(id).length) ui.dayTab = 'memo'; } },
+  pick: id => { goto(parse(id)); if (ui.tab === 'cal' && !ui.edit && !ui.split) { ui.sheet = true; if (memosOn(id).length) ui.dayTab = 'memo'; } },
+  'day-open': () => { ui.sheet = true; ui.dayTab = 'shift'; },
   day: id => goto(addDays(parse(ui.sel), +id)),
   'goto-day': id => { goto(parse(id)); ui.tab = 'cal'; ui.dayTab = 'memo'; ui.sheet = true; },
   'day-tab': id => { ui.dayTab = id; },
-  list: () => { ui.list = !ui.list; ui.anim = true; if (ui.list) ui.edit = false; },
+  split: () => { fold(ui.split ? 0 : 1); return false; },
   'rep-tab': id => { ui.repTab = id; },
-  'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; closeModal(); },
+  'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; ui.split = false; closeModal(); },
   'menu-open': () => {
     modal(`<h2>메뉴</h2>
       <button style="width:100%" data-act="cal-edit" data-id="tw">패턴 · 미루기 편집</button>
@@ -1071,7 +1090,7 @@ const CH = {
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
-  if (swallow && el.closest('#pager, #agenda')) return; // 끌어서 넘긴 직후의 탭은 무시
+  if (swallow && el.closest('#pager, #daylist, .handle')) return; // 끌어서 넘긴 직후의 탭은 무시
   if (ACT[el.dataset.act](el.dataset.id, el.dataset.x) !== false) render();
 });
 document.addEventListener('change', e => {
@@ -1081,56 +1100,52 @@ document.addEventListener('change', e => {
 });
 $('#dlg').addEventListener('cancel', () => { if (modalKind === 'sheet') ui.sheet = false; draft = null; modalKind = ''; });
 $('#dlg').addEventListener('click', e => { if (e.target.id === 'dlg') { ACT.close(); render(); } });
-// 좌우로 끌면 달력이 손가락을 따라오고, 놓으면 옆 달로 넘어가거나 제자리로 돌아온다
+// 달력을 좌우로 끌면 옆 달로, 위아래로 끌면 접히고 펴진다. 손가락을 그대로 따라온다
 let drag = null, swallow = false;
 document.addEventListener('pointerdown', e => {
-  const pg = e.target.closest('#pager');
-  if (!pg || sliding || (e.pointerType === 'mouse' && e.button)) return;
-  drag = { x: e.clientX, y: e.clientY, t: performance.now(), w: pg.clientWidth, on: false, dx: 0 };
+  if (ui.tab !== 'cal' || sliding || folding || (e.pointerType === 'mouse' && e.button)) return;
+  const pg = e.target.closest('#pager'), zone = pg || e.target.closest('.handle, .dlh');
+  if (!zone || e.target.closest('.dlh button')) return;
+  const g = $('#grid'), rows = g.children.length / 7;
+  drag = { x: e.clientX, y: e.clientY, t: performance.now(), w: $('#pager').clientWidth, h: !!pg, mode: '', dx: 0, p0: ui.split ? 1 : 0, p: ui.split ? 1 : 0,
+    range: Math.max(60, rows * (Math.max(88, (innerHeight - 250) / rows) - FOLD)) };
 });
 document.addEventListener('pointermove', e => {
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-  if (!drag.on) {
-    if (Math.abs(dx) < 10) return;
-    if (Math.abs(dy) > Math.abs(dx)) { drag = null; return; }
-    drag.on = true;
+  if (!drag.mode) {
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+    drag.mode = Math.abs(dy) > Math.abs(dx) ? 'v' : 'h';
+    if (drag.mode === 'h' && !drag.h) { drag = null; return; }
+    if (drag.mode === 'v') { if (ui.edit) { drag = null; return; } foldStart(); }
   }
-  drag.dx = dx;
-  const tr = $('#track');
-  if (tr) { tr.style.transition = 'none'; tr.style.transform = `translateX(calc(-100% + ${dx}px))`; }
+  if (drag.mode === 'h') {
+    drag.dx = dx;
+    const tr = $('#track');
+    if (tr) { tr.style.transition = 'none'; tr.style.transform = `translateX(calc(-100% + ${dx}px))`; }
+  } else {
+    drag.p = Math.min(1, Math.max(0, drag.p0 - dy / drag.range));
+    setP(drag.p);
+  }
 });
 function dragEnd(e) {
   if (!drag) return;
   const d = drag; drag = null;
-  if (!d.on) return;
+  if (!d.mode) return;
   swallow = true; setTimeout(() => { swallow = false; }, 350);
-  const fast = Math.abs(d.dx) / Math.max(1, performance.now() - d.t) > 0.45;
+  const dt = Math.max(1, performance.now() - d.t);
+  if (d.mode === 'v') {
+    const moved = d.p - d.p0, fast = Math.abs(moved) * d.range / dt > 0.4 && Math.abs(moved) * d.range > 24;
+    const to = e.type === 'pointerup' && (Math.abs(moved) > 0.25 || fast) ? (moved > 0 ? 1 : 0) : d.p0;
+    fold(to, d.p); return;
+  }
+  const fast = Math.abs(d.dx) / dt > 0.45;
   if (e.type === 'pointerup' && (Math.abs(d.dx) > d.w * 0.22 || (fast && Math.abs(d.dx) > 30))) slide(d.dx < 0 ? 1 : -1);
   else { const tr = $('#track'); if (tr) { tr.style.transition = 'transform .2s ease-out'; tr.style.transform = 'translateX(-100%)'; } }
 }
 document.addEventListener('pointerup', dragEnd);
-// 달력을 위로 올리면 날짜별 목록, 목록 맨 위에서 아래로 내리면 다시 달력
-let vs = null;
-function vStart(x, y, target) {
-  vs = null;
-  if (ui.tab !== 'cal' || ui.edit || sliding || $('#dlg').open) return;
-  const doc = document.documentElement;
-  if (target.closest('#pager')) vs = { x, y, dir: -1, ok: scrollY + innerHeight >= doc.scrollHeight - 4 };
-  else if (target.closest('#agenda, .handle')) vs = { x, y, dir: 1, ok: scrollY <= 0 };
-}
-function vEnd(x, y) {
-  const v = vs; vs = null;
-  if (!v || !v.ok) return false;
-  const dx = x - v.x, dy = (y - v.y) * v.dir;
-  if (dy < 55 || dy < Math.abs(dx) * 1.5) return false;
-  ACT.list(); render(); return true;
-}
-document.addEventListener('touchstart', e => { const t = e.touches[0]; if (e.touches.length === 1) vStart(t.clientX, t.clientY, e.target); else vs = null; }, { passive: true });
-document.addEventListener('touchend', e => { const t = e.changedTouches[0]; vEnd(t.clientX, t.clientY); }, { passive: true });
-document.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && !e.button) vStart(e.clientX, e.clientY, e.target); });
-document.addEventListener('pointerup', e => { if (e.pointerType === 'mouse' && vEnd(e.clientX, e.clientY)) { swallow = true; setTimeout(() => { swallow = false; }, 350); } });
 document.addEventListener('pointercancel', dragEnd);
+addEventListener('resize', () => { if (ui.tab === 'cal' && !drag && !folding) fitDayList(); });
 
 /* ===== 시작 ===== */
 function boot() {
