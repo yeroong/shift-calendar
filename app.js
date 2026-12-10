@@ -14,6 +14,8 @@ const won = n => Math.round(n).toLocaleString('ko-KR') + '원';
 const hrs = n => (Math.round(n * 10) / 10).toLocaleString('ko-KR') + '시간';
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 const COLORS = ['#3a3f4b', '#2f6fed', '#e5484d', '#f59e0b', '#10b981', '#8b5cf6', '#db2777', '#64748b'];
+const WHO = { tw: '태원', yr: '예린' }, WHOS = ['tw', 'yr'];
+const newCal = id => ({ id, name: WHO[id], color: id === 'tw' ? '#2f6fed' : '#db2777', pattern: null, pushes: [], overrides: {} });
 const STICKERS = ['😀', '😴', '🥳', '😷', '🤒', '💪', '🏃', '🍔', '🍺', '☕', '🎂', '🎉', '✈️', '🏖️', '⛳', '🎬', '🏥', '💊', '💰', '🛒', '🚗', '📚', '❤️', '⭐', '☀️', '🌧️', '⛄', '🐶', '🐱', '🏠', '📞', '✅'];
 function textOn(hex) {
   const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
@@ -50,10 +52,10 @@ function defaults() {
       T('N', '야간', '야', '#4f46e5', '23:00', '07:00', 60, false), T('T', '당직', '당', '#ffd400', '09:00', '09:00', 120, false),
       T('B', '비번', '비', '#e5484d', '00:00', '00:00', 0, true), T('O', '휴무', '휴', '#e5484d', '00:00', '00:00', 0, true),
     ],
-    calendars: [{ id: 'me', name: '내 근무', color: '#2f6fed', pattern: null, pushes: [], overrides: {} }],
+    calendars: WHOS.map(newCal), // 태원, 예린 각자의 근무표
     uiVer: 1,
-    days: {},        // 날짜별: { ot:{종류:시간}, leave:근태id, sticker, extra:[{id,name,amount}] }
-    memos: [],       // { id,date,text,color,url,todo,done:{날짜:true},label,allDay,start,end,alarm,repeat:{kind,ids,dows} }
+    days: { tw: {}, yr: {} }, // 사람별 · 날짜별: { ot:{종류:시간}, leave:근태id, sticker, extra:[{id,name,amount}] }
+    memos: [],       // { id,who(tw|yr|all),date,text,color,url,todo,done:{날짜:true},label,allDay,start,end,alarm,repeat:{kind,ids,dows} }
     monthMemo: {},   // 'YYYY-MM' -> 글
     alarms: [],      // { id,time,on,shiftIds,dows,cond,day,memo }
     leaveTypes: [{ id: 'L1', name: '연차', days: 1, paid: true }, { id: 'L2', name: '반차', days: 0.5, paid: true }, { id: 'L3', name: '병가', days: 0, paid: false }],
@@ -78,19 +80,35 @@ function load() {
           if (t.id === 'T' && t.color === '#db2777') t.color = '#ffd400';
         }
         s.settings = { ...s.settings, shape: 'circle' }; s.uiVer = 1;
-      } return { ...d, ...s, settings: { ...d.settings, ...s.settings } }; }
+      }
+      if (!s.calendars.some(c => c.id === 'yr')) { // 한 사람용 데이터를 태원·예린 두 사람용으로 바꾼다
+        const old = s.calendars[0], had = !!(old.pattern || Object.keys(old.overrides || {}).length || (s.memos || []).length);
+        s.calendars = [newCal('tw'), { ...newCal('yr'), pattern: old.pattern || null, pushes: old.pushes || [], overrides: old.overrides || {} }];
+        s.days = { tw: {}, yr: s.days || {} };
+        if (had) s.settings = { ...s.settings, mine: (s.settings || {}).mine || 'yr' };
+      }
+      s.calendars = WHOS.map(id => s.calendars.find(c => c.id === id) || newCal(id));
+      s.days = { tw: (s.days || {}).tw || {}, yr: (s.days || {}).yr || {} };
+      for (const m of s.memos || []) if (!WHO[m.who] && m.who !== 'all') m.who = 'yr';
+      return { ...d, ...s, settings: { ...d.settings, ...s.settings } }; }
   } catch (e) { /* 손상된 데이터는 기본값으로 */ }
   return defaults();
 }
-function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+function store() { localStorage.setItem(KEY, JSON.stringify(S)); }
+function save() { store(); if (SY) { track(); schedulePush(); } }
 
 const today = new Date();
-const ui = { sheet: false, tab: S.settings.firstTab === 'team' ? 'cal' : S.settings.firstTab, y: today.getFullYear(), m: today.getMonth(), sel: ymd(today), calId: 'me', edit: false, dayTab: 'shift', repTab: 'work', q: '', label: '' };
+const ui = { sheet: false, tab: S.settings.firstTab === 'team' ? 'cal' : S.settings.firstTab, y: today.getFullYear(), m: today.getMonth(), sel: ymd(today), who: S.settings.view || 'all', ed: '', edit: false, dayTab: 'shift', repTab: 'work', q: '', label: '' };
 let draft = null, draftKind = '', modalKind = '';
 
 const typeById = id => S.types.find(t => t.id === id);
-const curCal = () => S.calendars.find(c => c.id === ui.calId) || S.calendars[0];
-const me = () => S.calendars[0];
+const calOf = id => S.calendars.find(c => c.id === id) || S.calendars[0];
+const mine = () => S.settings.mine || 'yr';              // 이 폰을 쓰는 사람
+const edId = () => ui.who !== 'all' ? ui.who : (ui.ed || mine()); // 지금 입력·편집하는 사람
+const curCal = () => calOf(edId());
+const me = () => calOf(mine());
+const D = id => S.days[id] || (S.days[id] = {});
+const viewIds = () => ui.who === 'all' ? WHOS : [ui.who];
 
 /* ===== 근무 계산 ===== */
 function patternShift(cal, ds) {
@@ -122,7 +140,7 @@ function typeMinutes(t) {
 }
 // 하루치 근무시간과 급여
 function dayInfo(cal, ds) {
-  const t = typeById(shiftOf(cal, ds)), day = cal.id === 'me' ? (S.days[ds] || {}) : {}, st = S.settings, W = +st.wage || 0;
+  const t = typeById(shiftOf(cal, ds)), day = D(cal.id)[ds] || {}, st = S.settings, W = +st.wage || 0;
   const lt = S.leaveTypes.find(x => x.id === day.leave);
   const f = lt ? Math.max(0, 1 - lt.days) : 1, leaveDays = lt ? +lt.days : 0, leaveH = lt && lt.paid ? 8 * lt.days : 0;
   const m = typeMinutes(t), work = m.work * f / 60, night = m.night * f / 60, w = +(t && t.wage) || W;
@@ -209,19 +227,19 @@ function memoOn(m, ds) {
   const r = m.repeat;
   if (ds < m.date || !r || r.kind === 'none') return false;
   const d = parse(ds);
-  if (r.kind === 'shift') return (r.ids || []).includes(shiftOf(me(), ds));
+  if (r.kind === 'shift') return (r.ids || []).includes(shiftOf(calOf(m.who === 'all' ? mine() : m.who), ds));
   if (r.kind === 'dow') return (r.dows || []).includes(d.getDay());
   if (r.kind === 'date') return d.getDate() === parse(m.date).getDate();
   return false;
 }
-const memosOn = ds => S.memos.filter(m => memoOn(m, ds)).sort((a, b) => (a.allDay ? '' : a.start).localeCompare(b.allDay ? '' : b.start));
+const memosOn = (ds, who = ui.who) => S.memos.filter(m => (who === 'all' || m.who === 'all' || m.who === who) && memoOn(m, ds)).sort((a, b) => (a.allDay ? '' : a.start).localeCompare(b.allDay ? '' : b.start));
 const memoTime = m => m.allDay ? '종일' : m.start + (m.end ? '~' + m.end : '');
 function memoHtml(m, ds) {
   const done = m.todo && m.done && m.done[ds];
   return `<div class="memo ${done ? 'done' : ''}" style="border-left-color:${esc(m.color)}">
     ${m.todo ? `<input type="checkbox" class="fit" data-ch="todo" data-id="${m.id}" data-x="${ds}" ${done ? 'checked' : ''} aria-label="완료">` : ''}
     <span class="grow" data-act="memo-edit" data-id="${m.id}" style="cursor:pointer"><span class="t">${esc(m.text)}</span>
-      <div class="sub">${esc(memoTime(m))}${m.repeat && m.repeat.kind !== 'none' ? ' · 반복' : ''}${m.alarm !== '' && m.alarm != null ? ' · 🔔' : ''} ${m.label ? `<span class="tag">${esc(m.label)}</span>` : ''}
+      <div class="sub">${esc(memoTime(m))}${m.repeat && m.repeat.kind !== 'none' ? ' · 반복' : ''}${m.alarm !== '' && m.alarm != null ? ' · 🔔' : ''} <span class="tag">${m.who === 'all' ? '함께' : WHO[m.who]}</span> ${m.label ? `<span class="tag">${esc(m.label)}</span>` : ''}
       ${m.url ? `<a href="${esc(/^https?:\/\//i.test(m.url) ? m.url : 'https://' + m.url)}" target="_blank" rel="noopener" data-act="noop">링크</a>` : ''}</div></span>
     <button class="fit" data-act="memo-edit" data-id="${m.id}">수정</button></div>`;
 }
@@ -236,7 +254,7 @@ function render() {
   const r = document.documentElement, st = S.settings;
   r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && (ui.tab === 'rep' || ui.tab === 'memos'))));
-  $('#app').innerHTML = ({ cal: viewCal, team: viewTeam, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos })[ui.tab]();
+  $('#app').innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos })[ui.tab]();
   const pg = $('#pager'); if (pg) { pg.style.transition = 'none'; pg.style.height = $('#grid').offsetHeight + 'px'; }
   const d = $('#dlg');
   if (ui.sheet && ui.tab === 'cal' && !ui.edit) { modal(dayPanel(curCal()) + '<button style="width:100%;margin-top:10px" data-act="close">닫기</button>'); modalKind = 'sheet'; d.classList.add('sheet'); }
@@ -252,7 +270,7 @@ function monthNav(extra = '') {
 }
 const backBar = title => `<div class="top"><button class="ghost" data-act="tab" data-id="cal" aria-label="뒤로">←</button><div class="title">${title}</div><span style="width:34px"></span></div>`;
 function calSelect() {
-  return `<select data-ch="calId" aria-label="근무표 선택">${S.calendars.map(c => `<option value="${c.id}" ${c.id === ui.calId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+  return `<select data-ch="ed" aria-label="사람 선택">${WHOS.map(id => `<option value="${id}" ${id === edId() ? 'selected' : ''}>${WHO[id]}</option>`).join('')}</select>`;
 }
 function gridDates(y, m) {
   const ws = S.settings.weekStart, first = new Date(y, m, 1), start = addDays(first, -((first.getDay() - ws + 7) % 7));
@@ -260,87 +278,81 @@ function gridDates(y, m) {
   return Array.from({ length: (S.settings.sixWeeks ? 6 : need) * 7 }, (_, i) => addDays(start, i));
 }
 function monthPanel(y, m, cur) {
-  const cal = curCal(), st = S.settings, tds = ymd(new Date()), isMe = cal.id === 'me', dates = gridDates(y, m);
+  const st = S.settings, tds = ymd(new Date()), dates = gridDates(y, m), ids = viewIds(), two = ids.length > 1;
   let cells = '';
   dates.forEach((d, i) => {
-    const ds = ymd(d), hn = holidayName(d), day = isMe ? (S.days[ds] || {}) : {}, out = d.getMonth() !== m;
-    const payday = false;
-    const cls = ['cell', out && 'out', ds === ui.sel && 'sel', ds === tds && 'today', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', hn && 'hol', payday && 'pay'].filter(Boolean).join(' ');
+    const ds = ymd(d), hn = holidayName(d), out = d.getMonth() !== m;
+    const cls = ['cell', out && 'out', ds === ui.sel && 'sel', ds === tds && 'today', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', hn && 'hol'].filter(Boolean).join(' ');
     const l = st.lunar ? lunar(d) : null, showL = l && (st.lunarAlways || l.d === 1 || l.d === 15);
-    const sid = out && !st.showAdjacent ? null : shiftOf(cal, ds);
-    const ms = isMe ? memosOn(ds) : [], lt = S.leaveTypes.find(x => x.id === day.leave);
-    const ot = st.showOt ? S.otTypes.reduce((a, o) => a + (+(day.ot || {})[o.id] || 0), 0) : 0;
-    const changed = st.showChanged && ds in cal.overrides && cal.pattern && (cal.overrides[ds] || null) !== patternShift(cal, ds);
+    let bd = '', stk = '', ex = [], changed = false;
+    for (const id of ids) {
+      const cal = calOf(id), day = D(id)[ds] || {}, sid = out && !st.showAdjacent ? null : shiftOf(cal, ds);
+      bd += badge(sid, true) || (two ? '<span class="badge gap"></span>' : '');
+      if (day.sticker) stk += esc(day.sticker);
+      const lt = S.leaveTypes.find(x => x.id === day.leave), ot = st.showOt ? S.otTypes.reduce((a, o) => a + (+(day.ot || {})[o.id] || 0), 0) : 0;
+      if (lt || ot) ex.push((two ? WHO[id][0] + ' ' : '') + (lt ? esc(lt.name) : '') + (ot ? ' +' + ot + 'h' : ''));
+      if (st.showChanged && ds in cal.overrides && cal.pattern && (cal.overrides[ds] || null) !== patternShift(cal, ds)) changed = true;
+    }
+    const ms = memosOn(ds);
     cells += `<div class="${cls}" data-act="pick" data-id="${ds}">
       <div class="hd"><span class="n">${d.getDate()}</span>${st.showWeekNo && i % 7 === 0 ? `<span class="wk">${weekNo(d)}주</span>` : ''}<span class="rt">${hn ? esc(hn) : showL ? (l.leap ? '윤' : '') + l.m + '.' + l.d : ''}</span></div>
-      <div class="bd">${badge(sid, true)}${day.sticker ? `<span class="stk">${esc(day.sticker)}</span>` : ''}${changed ? '<span class="chg"></span>' : ''}</div>
-      ${lt || ot ? `<div class="ex">${lt ? esc(lt.name) : ''}${ot ? ' +' + ot + 'h' : ''}</div>` : ''}
+      <div class="bd ${two ? 'two' : ''}">${bd}${stk ? `<span class="stk">${stk}</span>` : ''}${changed ? '<span class="chg"></span>' : ''}</div>
+      ${ex.length ? `<div class="ex">${ex.join(' · ')}</div>` : ''}
       ${ms.slice(0, 2).map(m => `<div class="mm" style="background:${esc(m.color)};color:${textOn(m.color)}">${esc(m.text)}</div>`).join('')}${ms.length > 2 ? `<div class="ex">+${ms.length - 2}</div>` : ''}
     </div>`;
   });
   return `<div class="grid full" ${cur ? 'id="grid"' : 'aria-hidden="true"'} style="--rows:${dates.length / 7}">${cells}</div>`;
 }
 function viewCal() {
-  const cal = curCal(), st = S.settings, isMe = cal.id === 'me';
+  const cal = curCal(), st = S.settings;
   const P = off => { const d = new Date(ui.y, ui.m + off, 1); return monthPanel(d.getFullYear(), d.getMonth(), !off); };
   const dow = Array.from({ length: 7 }, (_, i) => { const w = (i + st.weekStart) % 7; return `<div class="dow" style="${w === 0 ? 'color:var(--red)' : w === 6 ? 'color:var(--blue)' : ''}">${DOW[w]}</div>`; }).join(''), mk = `${ui.y}-${pad(ui.m + 1)}`;
   return `<div class="top caltop">
     <button class="ghost" data-act="menu-open" aria-label="메뉴">☰</button>
-    <div class="title" data-act="today" title="오늘로 이동">${ui.y}. ${ui.m + 1}${isMe ? '' : ` <span class="sub">${esc(cal.name)}</span>`}</div>
+    <div class="title" data-act="today" title="오늘로 이동">${ui.y}. ${ui.m + 1}</div>
     <button class="ghost" data-act="month" data-id="-1" aria-label="이전 달">‹</button><button class="ghost" data-act="month" data-id="1" aria-label="다음 달">›</button>
     <button class="ghost" data-act="tab" data-id="memos" aria-label="메모 모아보기" title="메모 모아보기">📄</button>
-    <button class="ghost" data-act="share-open" aria-label="공유" title="공유">🔗</button>
+    <button class="ghost" data-act="share-open" aria-label="함께 보기 · 공유" title="함께 보기 · 공유">🔗</button>
     <button class="ghost" data-act="tab" data-id="rep" aria-label="보고서" title="보고서">📊</button></div>
+  <div class="who">${[['all', '함께'], ['tw', '태원'], ['yr', '예린']].map(([k, n]) => `<button class="${ui.who === k ? 'on' : ''}" data-act="who" data-id="${k}">${n}</button>`).join('')}${ui.who === 'all' ? '<span class="sub lg">왼쪽 태원 · 오른쪽 예린</span>' : ''}${syBadge()}</div>
   <div class="grid">${dow}</div>
   <div id="pager"><div id="track">${P(-1)}${P(0)}${P(1)}</div></div>
-  ${st.showMonthMemo && isMe ? `<input class="mmemo" data-ch="monthMemo" placeholder="월별 메모" aria-label="월별 메모" value="${esc(S.monthMemo[mk] || '')}">` : ''}
+  ${st.showMonthMemo ? `<input class="mmemo" data-ch="monthMemo" placeholder="월별 메모" aria-label="월별 메모" value="${esc(S.monthMemo[mk] || '')}">` : ''}
   ${ui.edit ? dayPanel(cal) + '<button class="pri" style="margin:0 10px 10px;width:calc(100% - 20px)" data-act="edit-mode">빠른 입력 끝내기</button>' : ''}`;
 }
 function dayPanel(cal) {
-  const d = parse(ui.sel), ds = ui.sel, cur = shiftOf(cal, ds), day = S.days[ds] || {}, isMe = cal.id === 'me';
+  const d = parse(ui.sel), ds = ui.sel, cur = shiftOf(cal, ds), day = D(cal.id)[ds] || {}, all = ui.who === 'all';
   const l = lunar(d), hn = holidayName(d), isOv = ds in cal.overrides, info = dayInfo(cal, ds), t = info.t;
   let h = `<div class="card">
     <div class="row"><button class="ghost fit" data-act="day" data-id="-1" aria-label="이전 날">‹</button>
-      <h2 style="margin:0">${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW[d.getDay()]}) ${badge(cur)} ${day.sticker && isMe ? esc(day.sticker) : ''}</h2>
-      ${isMe ? '<button class="fit" data-act="sticker-open" aria-label="스티커">🙂</button>' : ''}
+      <h2 style="margin:0">${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW[d.getDay()]}) ${all ? '' : badge(cur) + ' ' + esc(day.sticker || '')}</h2>
+      <button class="fit" data-act="sticker-open" aria-label="스티커">🙂</button>
       <button class="ghost fit" data-act="day" data-id="1" aria-label="다음 날">›</button></div>
     <div class="sub">음력 ${l.leap ? '윤' : ''}${l.m}월 ${l.d}일${hn ? ' · ' + esc(hn) : ''}${t && !t.off ? ` · 🕒 ${t.start}~${t.end}` : ''}${isOv ? ' · 직접 지정' : ''}</div>`;
-  if (ui.edit || !isMe || ui.dayTab === 'pay') ui.dayTab = 'shift';
-  if (isMe && !ui.edit) h += `<div class="subtabs">${[['memo', '메모'], ['shift', '근무']].map(([k, n]) => `<button class="${ui.dayTab === k ? 'on' : ''}" data-act="day-tab" data-id="${k}">${n}</button>`).join('')}</div>`;
+  if (all) h += `<div class="both">${WHOS.map(id => `<span>${WHO[id]} ${badge(shiftOf(calOf(id), ds))} ${esc((D(id)[ds] || {}).sticker || '')}</span>`).join('')}</div>`;
+  if (ui.edit || ui.dayTab === 'pay') ui.dayTab = 'shift';
+  if (!ui.edit) h += `<div class="subtabs">${[['memo', '메모'], ['shift', '근무']].map(([k, n]) => `<button class="${ui.dayTab === k ? 'on' : ''}" data-act="day-tab" data-id="${k}">${n}</button>`).join('')}</div>`;
   if (ui.dayTab === 'shift') {
-    h += `<h3>${ui.edit ? '빠른 입력: 근무를 누르면 다음 날로 넘어갑니다' : '근무 선택'}</h3><div class="chips">`
+    if (all) h += `<div class="who in"><span class="sub">누구 근무를 입력할까요?</span>${WHOS.map(id => `<button class="${cal.id === id ? 'on' : ''}" data-act="ed" data-id="${id}">${WHO[id]}</button>`).join('')}</div>`;
+    h += `<h3>${ui.edit ? '빠른 입력: 근무를 누르면 다음 날로 넘어갑니다' : WHO[cal.id] + ' 근무 선택'}</h3><div class="chips">`
       + S.types.filter(x => !x.hidden || x.id === cur).map(x => `<button class="chip ${x.id === cur ? 'cur' : ''}" style="background:${esc(x.color)};color:${textOn(x.color)}" data-act="set-shift" data-id="${x.id}">${esc(x.name)}</button>`).join('')
       + `<button class="chip plain" data-act="set-shift" data-id="">없음</button>${isOv ? '<button class="chip plain" data-act="set-shift" data-id="__auto">패턴으로</button>' : ''}
       ${cal.pattern && !ui.edit ? '<button class="chip plain" data-act="push-day" title="이 날부터 패턴을 하루 미룹니다">» 미루기</button>' : ''}</div>`;
-    if (isMe && !ui.edit) h += `<h3>근태</h3><div class="chips">${S.leaveTypes.map(x => `<button class="chip plain ${day.leave === x.id ? 'on' : ''}" data-act="set-leave" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div>
+    if (!ui.edit) h += `<h3>근태</h3><div class="chips">${S.leaveTypes.map(x => `<button class="chip plain ${day.leave === x.id ? 'on' : ''}" data-act="set-leave" data-id="${x.id}">${esc(x.name)}</button>`).join('')}</div>
       <h3>연장근무 (시간)</h3>${S.otTypes.map(o => `<div class="row" style="margin-bottom:6px"><span>${esc(o.name)}</span><input type="number" min="0" step="0.5" class="fit" style="width:100px" data-ch="ot" data-id="${o.id}" value="${esc((day.ot || {})[o.id] || '')}" placeholder="0" aria-label="${esc(o.name)} 시간"></div>`).join('')}`;
   } else {
     h += `<div class="list">${memosOn(ds).map(m => memoHtml(m, ds)).join('') || '<div class="sub">메모가 없습니다</div>'}</div><button class="pri" style="width:100%;margin-top:8px" data-act="memo-new">+ 새 메모</button>`;
   }
   return h + '</div>';
 }
-function viewTeam() {
-  const tds = ymd(new Date()), weeks = [], all = gridDates(ui.y, ui.m);
-  for (let i = 0; i < all.length; i += 7) weeks.push(all.slice(i, i + 7));
-  const blocks = weeks.map(w => `<div class="wkblk"><table><tr><th class="l" style="width:72px"></th>${w.map(d => { const hn = holidayName(d); return `<th style="${d.getDay() === 0 || hn ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''};${ymd(d) === tds ? 'background:var(--sel)' : ''};${d.getMonth() !== ui.m ? 'opacity:.4' : ''}">${d.getDate()}</th>`; }).join('')}</tr>
-    ${S.calendars.map(c => `<tr><td class="l" style="font-size:12px;white-space:nowrap;overflow:hidden;max-width:72px"><span class="dot" style="background:${esc(c.color)}"></span> ${esc(c.name)}</td>${w.map(d => `<td style="${ymd(d) === tds ? 'background:var(--sel)' : ''};${d.getMonth() !== ui.m ? 'opacity:.4' : ''}">${badge(shiftOf(c, ymd(d)), true)}</td>`).join('')}</tr>`).join('')}</table></div>`).join('');
-  return `${monthNav()}
-  <div class="card"><h2>한눈에 비교</h2>${blocks}</div>
-  <div class="card"><h2>근무표 · 근무조</h2>
-    <div class="list">${S.calendars.map(c => `<div><span class="dot" style="background:${esc(c.color)}"></span><span class="grow">${esc(c.name)}<div class="sub">${c.pattern ? '패턴 ' + c.pattern.seq.length + '일 주기' : '패턴 없음'}</div></span>
-      <button class="fit" data-act="cal-share" data-id="${c.id}">공유</button><button class="fit" data-act="cal-edit" data-id="${c.id}">편집</button></div>`).join('')}</div>
-    <div class="row" style="margin-top:10px"><button class="pri" data-act="cal-new">+ 근무표 추가</button><button data-act="teams-open">다른 조 자동 생성</button></div>
-    <button style="width:100%;margin-top:8px" data-act="import-open">공유 코드로 가져오기</button>
-    <div class="sub" style="margin-top:6px">실시간 그룹·채팅은 서버가 필요해 제공하지 않습니다. 공유 코드/링크로 서로의 근무표를 주고받을 수 있습니다.</div></div>`;
-}
 function viewNow() {
-  const cal = me(), d = parse(ui.sel), ds = ui.sel, info = dayInfo(cal, ds), t = info.t, ws = S.settings.weekStart;
+  const cal = curCal(), d = parse(ui.sel), ds = ui.sel, info = dayInfo(cal, ds), t = info.t, ws = S.settings.weekStart;
   const s0 = addDays(d, -((d.getDay() - ws + 7) % 7)), tds = ymd(new Date());
   const strip = Array.from({ length: 7 }, (_, i) => addDays(s0, i)).map(x => `<div class="${ymd(x) === ds ? 'sel' : ''}" data-act="pick" data-id="${ymd(x)}"><div style="${x.getDay() === 0 || holidayName(x) ? 'color:var(--red)' : x.getDay() === 6 ? 'color:var(--blue)' : ''};${ymd(x) === tds ? 'font-weight:800' : ''}">${x.getDate()}</div>${badge(shiftOf(cal, ymd(x)))}</div>`).join('');
   const next = [1, 2, 3].map(i => addDays(d, i)).map(x => `${x.getMonth() + 1}/${x.getDate()} ${badge(shiftOf(cal, ymd(x)))}`).join(' &nbsp; ');
   return `<div class="card"><div class="strip">${strip}</div></div>
   <div class="card center"><div class="row"><button class="ghost fit" data-act="day" data-id="-1" aria-label="이전 날">‹</button>
-    <div>${badge(shiftOf(cal, ds))}<div class="big">${pad(d.getMonth() + 1)}.${pad(d.getDate())} (${DOW[d.getDay()]})</div><div class="sub">${esc(cal.name)}${t ? ' · ' + esc(t.name) : ''}${holidayName(d) ? ' · ' + esc(holidayName(d)) : ''}${(S.days[ds] || {}).sticker ? ' ' + esc(S.days[ds].sticker) : ''}</div></div>
+    <div>${badge(shiftOf(cal, ds))}<div class="big">${pad(d.getMonth() + 1)}.${pad(d.getDate())} (${DOW[d.getDay()]})</div><div class="sub">${esc(cal.name)}${t ? ' · ' + esc(t.name) : ''}${holidayName(d) ? ' · ' + esc(holidayName(d)) : ''}${(D(cal.id)[ds] || {}).sticker ? ' ' + esc(D(cal.id)[ds].sticker) : ''}</div></div>
     <button class="ghost fit" data-act="day" data-id="1" aria-label="다음 날">›</button></div>
     <div class="list" style="text-align:left;margin-top:10px">
       <div><span class="grow">🕒 근무 시간</span><b>${t && !t.off ? `${t.start}~${t.end} (${hrs(info.work)})` : '근무 정보가 없어요'}</b></div>
@@ -388,8 +400,8 @@ function viewRep() {
       <tr><th class="l">합계</th><th class="r">${won(r.total)}</th></tr></table>
       <div class="sub" style="margin-top:6px">급여일 매월 ${S.settings.payday}일 · 시급과 가산율은 설정에서 바꿉니다. 실제 급여와 다를 수 있습니다.</div></div>`;
   } else {
-    const yearUsed = Object.entries(S.days).filter(([k, v]) => k.startsWith(ui.y + '-') && v.leave).reduce((a, [, v]) => a + (+(S.leaveTypes.find(x => x.id === v.leave) || {}).days || 0), 0);
-    body = cal.id !== 'me' ? '<div class="card sub">근태는 내 근무에서만 기록합니다.</div>' : `<div class="card"><h2>${ui.y}년 연차</h2><div class="kpi"><div><span class="sub">총 연차</span><b>${S.settings.leaveTotal}일</b></div><div><span class="sub">사용</span><b>${yearUsed}일</b></div><div><span class="sub">잔여</span><b>${S.settings.leaveTotal - yearUsed}일</b></div><div><span class="sub">이번 기간 사용</span><b>${r.leaveDays}일</b></div></div></div>
+    const yearUsed = Object.entries(D(cal.id)).filter(([k, v]) => k.startsWith(ui.y + '-') && v.leave).reduce((a, [, v]) => a + (+(S.leaveTypes.find(x => x.id === v.leave) || {}).days || 0), 0);
+    body = `<div class="card"><h2>${ui.y}년 ${WHO[cal.id]} 연차</h2><div class="kpi"><div><span class="sub">총 연차</span><b>${S.settings.leaveTotal}일</b></div><div><span class="sub">사용</span><b>${yearUsed}일</b></div><div><span class="sub">잔여</span><b>${S.settings.leaveTotal - yearUsed}일</b></div><div><span class="sub">이번 기간 사용</span><b>${r.leaveDays}일</b></div></div></div>
       <div class="card"><h2>근태 내역</h2>${S.leaveTypes.filter(x => r.leaves[x.id]).map(x => `<div style="margin-bottom:10px"><b>${esc(x.name)}</b> ${r.leaves[x.id].length}회<div class="sub" style="font-size:13px">${dl(r.leaves[x.id])}</div></div>`).join('') || '<div class="sub">이번 기간에 기록된 근태가 없습니다</div>'}</div>`;
   }
   return `${backBar('보고서')}${monthNav()}
@@ -401,7 +413,7 @@ function viewMemos() {
   const rows = monthDates(ui.y, ui.m).map(d => {
     const ds = ymd(d), ms = memosOn(ds).filter(m => (!ui.label || m.label === ui.label) && (!q || m.text.toLowerCase().includes(q)));
     if (!ms.length) return '';
-    return `<div style="align-items:flex-start"><span class="fit" style="width:74px;cursor:pointer" data-act="goto-day" data-id="${ds}"><b>${d.getDate()} ${DOW[d.getDay()]}</b> ${badge(shiftOf(me(), ds), true)}</span><span class="grow list">${ms.map(m => memoHtml(m, ds)).join('')}</span></div>`;
+    return `<div style="align-items:flex-start"><span class="fit" style="width:74px;cursor:pointer" data-act="goto-day" data-id="${ds}"><b>${d.getDate()} ${DOW[d.getDay()]}</b> ${viewIds().map(id => badge(shiftOf(calOf(id), ds), true)).join('')}</span><span class="grow list">${ms.map(m => memoHtml(m, ds)).join('')}</span></div>`;
   }).join('');
   return `${backBar('메모')}${monthNav()}
   <div class="card"><div class="row"><input data-ch="q" value="${esc(ui.q)}" placeholder="메모 검색"><select data-ch="label" class="fit" style="width:120px" aria-label="라벨"><option value="">모든 라벨</option>${labels.map(l => `<option ${l === ui.label ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
@@ -412,7 +424,10 @@ function viewSet() {
   const num = (k, label, step) => `<div><label>${label}</label><input type="number" step="${step}" min="0" data-ch="set" data-k="${k}" value="${esc(s[k])}"></div>`;
   const chk = (k, label) => `<label class="chk"><input type="checkbox" data-ch="set" data-k="${k}" ${s[k] ? 'checked' : ''}>${label}</label>`;
   const sel = (k, label, opts) => `<div><label>${label}</label><select data-ch="set" data-k="${k}">${opts.map(([v, n]) => `<option value="${v}" ${String(s[k]) === String(v) ? 'selected' : ''}>${n}</option>`).join('')}</select></div>`;
-  return `<div class="card"><h2>근무 종류</h2>
+  return `<div class="card"><h2>함께 보기</h2>
+    <div class="row"><div><label>이 폰을 쓰는 사람</label><select data-ch="mine">${WHOS.map(id => `<option value="${id}" ${id === mine() ? 'selected' : ''}>${WHO[id]}</option>`).join('')}</select></div><div><label>실시간 공유</label><button style="width:100%" data-act="sync-open">${SY ? '연결됨 · 관리' : '연결하기'}</button></div></div>
+    <div class="sub" style="margin-top:6px">알람과 "오늘" 화면은 이 폰을 쓰는 사람의 근무를 기준으로 합니다.</div></div>
+  <div class="card"><h2>근무 종류</h2>
     <div class="list">${S.types.map((t, i) => `<div style="${t.hidden ? 'opacity:.45' : ''}">${badge(t.id)}<span class="grow">${esc(t.name)}<div class="sub">${t.off ? '휴무' : `${t.start}~${t.end} · 휴게 ${t.breakMin}분`}${t.hidden ? ' · 감춤' : ''}</div></span>
       <button class="ghost fit" data-act="type-move" data-id="${t.id}" data-x="-1" aria-label="위로" ${i ? '' : 'disabled'}>↑</button><button class="ghost fit" data-act="type-move" data-id="${t.id}" data-x="1" aria-label="아래로" ${i < S.types.length - 1 ? '' : 'disabled'}>↓</button>
       <button class="fit" data-act="type-edit" data-id="${t.id}">편집</button></div>`).join('')}</div>
@@ -444,9 +459,7 @@ const dowChips = (dows, act) => `<div class="chips dowpick">${DOW.map((n, i) => 
 const toggle = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); };
 function calModal() {
   const c = draft, p = c.pattern || { seq: [], start: ui.sel, startIndex: 0 };
-  const isNew = !S.calendars.some(x => x.id === c.id);
-  modal(`<h2>${isNew ? '근무표 추가' : '근무표 편집'}</h2>
-    <div class="row"><div><label>이름</label><input id="cName" value="${esc(c.name)}"></div><div class="fit" style="width:70px"><label>색</label><input type="color" id="cColor" value="${esc(c.color)}"></div></div>
+  modal(`<h2>${WHO[c.id]} 근무 패턴</h2>
     <h3>반복 패턴</h3>
     <select data-ch="preset"><option value="">기본 패턴에서 고르기…</option>${PRESETS.map((x, i) => `<option value="${i}">${esc(x.name)}</option>`).join('')}</select>
     <label>패턴 순서 (${p.seq.length}일 주기) — 아래 근무를 눌러 순서대로 추가</label>
@@ -458,11 +471,10 @@ function calModal() {
     <h3>근무 미루기</h3>
     <div class="list">${c.pushes.map((x, i) => `<div><span class="grow">${esc(x.date)}부터 ${x.days}일 미룸</span><button class="ghost danger" data-act="push-del" data-id="${i}">✕</button></div>`).join('') || '<div class="sub">미룬 근무가 없습니다</div>'}</div>
     <div class="row"><input type="date" id="psDate" value="${esc(ui.sel)}" aria-label="미루기 시작일"><input type="number" id="psDays" min="1" value="1" class="fit" style="width:70px" aria-label="미룰 일수"><button class="fit" data-act="push-add">미루기 추가</button></div>
-    <div class="row" style="margin-top:16px">${!isNew && c.id !== 'me' ? '<button class="danger fit" data-act="cal-del">삭제</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="cal-save">저장</button></div>`);
+    <div class="row" style="margin-top:16px"><button data-act="close">취소</button><button class="pri" data-act="cal-save">저장</button></div>`);
 }
 function syncCal() {
   const c = draft;
-  c.name = $('#cName').value.trim() || '근무표'; c.color = $('#cColor').value;
   c.pattern = c.pattern || { seq: [], start: ui.sel, startIndex: 0 };
   c.pattern.start = $('#pStart').value || ui.sel;
   c.pattern.startIndex = Math.min(+$('#pIdx').value || 0, Math.max(0, c.pattern.seq.length - 1));
@@ -482,6 +494,7 @@ function memoModal() {
   const m = draft, isNew = !S.memos.some(x => x.id === m.id), r = m.repeat;
   modal(`<h2>${isNew ? '새 메모' : '메모'} <span class="sub">${esc(m.date)}</span></h2>
     <textarea id="mText" placeholder="메모를 입력하세요">${esc(m.text)}</textarea>
+    <div class="who in"><span class="sub">누구 일정</span>${[['tw', '태원'], ['yr', '예린'], ['all', '함께']].map(([k, n]) => `<button class="${m.who === k ? 'on' : ''}" data-act="memo-who" data-id="${k}">${n}</button>`).join('')}</div>
     <label>색</label><div class="chips">${COLORS.map(c => `<button class="chip ${c === m.color ? 'cur' : ''}" style="background:${c};width:34px;height:30px" data-act="memo-color" data-id="${c}" aria-label="색 ${c}"></button>`).join('')}</div>
     <div class="row"><div><label>URL</label><input id="mUrl" value="${esc(m.url)}" placeholder="http://"></div><div><label>라벨</label><input id="mLabel" value="${esc(m.label)}" list="lbls" placeholder="기본"><datalist id="lbls">${[...new Set(['기본', '업무', '개인', '중요', ...S.memos.map(x => x.label).filter(Boolean)])].map(l => `<option value="${esc(l)}">`).join('')}</datalist></div></div>
     <div class="row" style="margin-top:8px"><label class="chk"><input type="checkbox" id="mTodo" ${m.todo ? 'checked' : ''}>할 일</label><label class="chk"><input type="checkbox" id="mAll" ${m.allDay ? 'checked' : ''}>하루 종일</label></div>
@@ -506,27 +519,6 @@ function alarmModal() {
 }
 function syncAlarm() { Object.assign(draft, { time: $('#aTime').value || '06:00', memo: $('#aMemo').value.trim(), cond: $('#aCond').value, day: +$('#aDay').value }); }
 
-/* ===== 공유 ===== */
-function shareCode(cal) {
-  const used = new Set([...(cal.pattern ? cal.pattern.seq : []), ...Object.values(cal.overrides)].filter(Boolean));
-  return b64enc(JSON.stringify({ v: 1, name: cal.name, color: cal.color, pattern: cal.pattern, pushes: cal.pushes, overrides: cal.overrides, types: S.types.filter(t => used.has(t.id)) }));
-}
-function importCode(code) {
-  const raw = code.trim().replace(/^.*#import=/, '');
-  const o = JSON.parse(b64dec(decodeURIComponent(raw)));
-  if (!o || o.v !== 1 || typeof o.name !== 'string') throw new Error('bad');
-  const map = {};
-  for (const t of o.types || []) {
-    const same = S.types.find(x => x.name === t.name && x.start === t.start && x.end === t.end && !!x.off === !!t.off);
-    if (same) map[t.id] = same.id;
-    else { const id = uid(); S.types.push({ ...t, id, hidden: false, wage: '', allow: '', daily: '' }); map[t.id] = id; }
-  }
-  const re = id => id ? (map[id] || null) : id;
-  const cal = { id: uid(), name: o.name, color: o.color || '#888888', pushes: o.pushes || [], overrides: {}, pattern: o.pattern ? { ...o.pattern, seq: o.pattern.seq.map(re) } : null };
-  for (const [k, v] of Object.entries(o.overrides || {})) cal.overrides[k] = re(v) || '';
-  S.calendars.push(cal); save();
-  return cal;
-}
 // 캡처로 보내기: 이번 달 달력을 이미지로 그린다
 function captureMonth(cal) {
   const ds = gridDates(ui.y, ui.m), rows = ds.length / 7, W = 700, cw = 100, ch = 96, top = 110, c = document.createElement('canvas');
@@ -571,8 +563,7 @@ function buildICS(cal) {
       const a = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, st);
       ev(`${ds}-s-${cal.id}`, [`DTSTART:${dt(a)}`, `DTEND:${dt(new Date(a.getTime() + dur * 6e4))}`, `SUMMARY:${icsEsc(t.name + ' 근무')}`]);
     }
-    if (cal.id !== 'me') continue;
-    for (const m of memosOn(ds)) {
+    for (const m of memosOn(ds, cal.id)) {
       if (m.allDay) { ev(`${ds}-${m.id}`, allDay(d, m.text)); continue; }
       const a = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, mins(m.start)), b = m.end && mins(m.end) > mins(m.start) ? new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, mins(m.end)) : new Date(a.getTime() + 36e5);
       ev(`${ds}-${m.id}`, [`DTSTART:${dt(a)}`, `DTEND:${dt(b)}`, `SUMMARY:${icsEsc(m.text)}`]);
@@ -609,7 +600,7 @@ function pickFile(accept, cb) {
   f.onchange = () => { const file = f.files[0]; if (!file) return; const r = new FileReader(); r.onload = () => cb(String(r.result)); r.readAsText(file); };
   f.click();
 }
-const newMemo = (date, over) => ({ id: uid(), date, text: '', color: COLORS[0], url: '', todo: false, done: {}, label: '', allDay: false, start: '13:00', end: '14:00', alarm: '', repeat: { kind: 'none', ids: [], dows: [] }, ...over });
+const newMemo = (date, over) => ({ id: uid(), who: edId(), date, text: '', color: COLORS[0], url: '', todo: false, done: {}, label: '', allDay: false, start: '13:00', end: '14:00', alarm: '', repeat: { kind: 'none', ids: [], dows: [] }, ...over });
 
 /* ===== 알람 ===== */
 function notify(title, body) {
@@ -629,7 +620,7 @@ function alarmMatches(a, R) {
 function dueAlarms(now) {
   const out = [], ds = ymd(now), at = t => new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, t), due = t => { const late = now - at(t); return late >= 0 && late < 10 * 6e4; };
   for (const a of S.alarms) if (a.on && due(mins(a.time)) && alarmMatches(a, now)) out.push({ key: `a|${a.id}|${ds}|${a.time}`, title: `${a.time} 알람`, body: a.memo || (typeById(shiftOf(me(), ds)) || { name: '근무 없음' }).name });
-  for (const m of memosOn(ds)) if (!m.allDay && m.alarm !== '' && m.alarm != null && due(mins(m.start) - +m.alarm)) out.push({ key: `m|${m.id}|${ds}`, title: '메모 알림', body: `${m.start} ${m.text}` });
+  for (const m of memosOn(ds, mine())) if (!m.allDay && m.alarm !== '' && m.alarm != null && due(mins(m.start) - +m.alarm)) out.push({ key: `m|${m.id}|${ds}`, title: '메모 알림', body: `${m.start} ${m.text}` });
   return out;
 }
 function alarmTick() {
@@ -639,9 +630,220 @@ function alarmTick() {
   localStorage.setItem(KEY + '.fired', JSON.stringify(fired.slice(-50)));
 }
 
+/* ===== 함께 보기: 실시간 동기화 (Firebase Realtime Database, REST + 스트리밍) =====
+   두 폰이 /books/<비밀 방 번호> 아래의 같은 데이터를 본다. 방 번호는 48자리 난수라 연결 링크를 가진 사람만 접근할 수 있다.
+   달력 내용을 항목(근무 종류, 사람별 패턴, 날짜별 근무, 메모 …)으로 잘게 나눠 항목마다 수정 시각을 비교하고, 더 최근 것이 이긴다.
+   화면·알람 같은 설정은 폰마다 따로 둔다. */
+const SKEY = KEY + '.sync', MKEY = KEY + '.meta';
+let SY = null, meta = {}, es = null, mirror = null, gotSnap = false, syState = 'wait', pushT = null, pushing = false, retryT = null, laterT = null;
+try { SY = JSON.parse(localStorage.getItem(SKEY)); } catch (e) { /* 없음 */ }
+try { meta = JSON.parse(localStorage.getItem(MKEY)) || {}; } catch (e) { meta = {}; }
+const DEVHOST = ['localhost', '127.0.0.1'].includes(location.hostname);
+const okRoom = r => /^[a-f0-9]{32,64}$/.test(r);
+function cleanUrl(u) {
+  u = String(u || '').trim().replace(/\/+$/, '');
+  if (/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(firebaseio\.com|firebasedatabase\.app)$/i.test(u)) return u;
+  if (DEVHOST && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(u)) return u;
+  return null;
+}
+const roomUrl = () => SY.url + '/books/' + SY.room + '.json';
+const pairCode = () => SY ? 'CAL-' + btoa(SY.url + '|' + SY.room) : '';
+const joinLink = () => location.origin + location.pathname + '#j=' + pairCode();
+// 달력 연결 코드(CAL-…)면 주소와 방, 가계부 연결 코드(TAERIN-…)면 주소만 꺼낸다
+function parseCode(s) {
+  try {
+    const m = String(s || '').match(/(CAL|TAERIN)-([A-Za-z0-9+/=]+)/), [u, r] = atob(m[2]).split('|'), url = cleanUrl(u);
+    if (!url) return null;
+    return m[1] === 'CAL' ? (okRoom(r) ? { url, room: r } : null) : { url };
+  } catch (e) { return null; }
+}
+function flatOf(s) {
+  const f = {}, put = (k, v) => { if (/^[\w-]{1,80}$/.test(k)) f[k] = JSON.stringify(v); };
+  s.types.forEach(t => put('t_' + t.id, t)); put('ord', s.types.map(t => t.id));
+  for (const c of s.calendars) {
+    put('c_' + c.id, { pattern: c.pattern || null, pushes: c.pushes || [] });
+    for (const [d, v] of Object.entries(c.overrides)) put('o_' + c.id + '_' + d, v || '');
+    for (const [d, v] of Object.entries(s.days[c.id] || {})) put('d_' + c.id + '_' + d, v);
+  }
+  s.memos.forEach(m => put('m_' + m.id, m));
+  for (const [k, v] of Object.entries(s.monthMemo)) put('q_' + k, v);
+  put('lt', s.leaveTypes); put('ot', s.otTypes);
+  return f;
+}
+const saveMeta = () => { try { localStorage.setItem(MKEY, JSON.stringify(meta)); } catch (e) { /* 저장 공간 부족 */ } };
+// 내가 바꾼 항목에 수정 시각을 찍는다 (지운 항목은 j:null 로 남겨 상대에게 삭제를 전한다)
+function track() {
+  const f = flatOf(S), now = Date.now();
+  for (const k in f) { const m = meta[k]; if (!m || m.j !== f[k]) meta[k] = { j: f[k], u: Math.max(now, m ? m.u + 1 : 0), s: m ? m.s : -1 }; }
+  for (const k in meta) { const m = meta[k]; if (!(k in f) && m.j !== null && !m.x) meta[k] = { j: null, u: Math.max(now, m.u + 1), s: m.s }; }
+  saveMeta();
+}
+const isDate = d => /^\d{4}-\d\d-\d\d$/.test(d), isStr = v => typeof v === 'string', isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+// 받은 항목 하나를 달력에 반영한다. v 가 undefined 면 삭제
+function applyKey(k, v) {
+  const p = k.split('_'), h = p[0], gone = v === undefined;
+  if (k === 'ord') { if (Array.isArray(v)) { const ix = t => { const i = v.indexOf(t.id); return i < 0 ? 1e9 : i; }; S.types.sort((a, b) => ix(a) - ix(b)); } }
+  else if (k === 'lt' || k === 'ot') { if (Array.isArray(v)) { const a = v.filter(x => isObj(x) && isStr(x.id) && isStr(x.name)); if (k === 'lt') S.leaveTypes = a; else S.otTypes = a; } }
+  else if (h === 't') {
+    const id = k.slice(2), i = S.types.findIndex(t => t.id === id);
+    if (gone) { if (i >= 0) S.types.splice(i, 1); }
+    else if (isObj(v) && v.id === id && isStr(v.name) && isStr(v.short) && /^#[0-9a-f]{6}$/i.test(v.color) && /^\d\d:\d\d$/.test(v.start) && /^\d\d:\d\d$/.test(v.end)) { if (i >= 0) S.types[i] = v; else S.types.push(v); }
+  }
+  else if (h === 'c' && WHO[p[1]] && p.length === 2) {
+    if (isObj(v)) {
+      const c = calOf(p[1]), pt = v.pattern;
+      c.pattern = isObj(pt) && Array.isArray(pt.seq) && pt.seq.length && isDate(pt.start) ? { seq: pt.seq.map(x => x == null ? null : String(x)), start: pt.start, startIndex: +pt.startIndex || 0 } : null;
+      c.pushes = (Array.isArray(v.pushes) ? v.pushes : []).filter(x => isObj(x) && isDate(x.date) && x.days > 0).map(x => ({ date: x.date, days: Math.floor(x.days) }));
+    }
+  }
+  else if ((h === 'o' || h === 'd') && WHO[p[1]] && isDate(p[2]) && p.length === 3) {
+    const o = h === 'o' ? calOf(p[1]).overrides : D(p[1]);
+    if (gone) delete o[p[2]]; else if (h === 'o' ? isStr(v) : isObj(v)) o[p[2]] = v;
+  }
+  else if (h === 'm') {
+    const id = k.slice(2), i = S.memos.findIndex(m => m.id === id);
+    if (gone) { if (i >= 0) S.memos.splice(i, 1); }
+    else if (isObj(v) && v.id === id && isStr(v.text) && isDate(v.date)) {
+      const m = { ...newMemo(v.date), ...v };
+      if (!WHO[m.who] && m.who !== 'all') m.who = 'all';
+      if (!/^#[0-9a-f]{6}$/i.test(m.color)) m.color = COLORS[0];
+      if (!isObj(m.repeat)) m.repeat = { kind: 'none', ids: [], dows: [] };
+      if (i >= 0) S.memos[i] = m; else S.memos.push(m);
+    }
+  }
+  else if (h === 'q' && /^\d{4}-\d\d$/.test(k.slice(2))) { if (gone) delete S.monthMemo[k.slice(2)]; else if (isStr(v)) S.monthMemo[k.slice(2)] = v; }
+}
+function syBadge() {
+  if (!SY) return '';
+  const m = { on: ['함께 보는 중', '#10b981'], wait: ['연결 중…', 'var(--sub)'], off: ['오프라인', 'var(--sub)'], err: ['연결 오류', 'var(--red)'] }[syState];
+  return `<span class="sy" id="systat" style="color:${m[1]}">● ${m[0]}</span>`;
+}
+function setSy(st) { if (syState === st) return; syState = st; document.querySelectorAll('.sy').forEach(el => { el.outerHTML = syBadge(); }); }
+function syncConnect(c) {
+  SY = c; localStorage.setItem(SKEY, JSON.stringify(c));
+  // 손대지 않은 기본값은 시각 0 으로 두어, 상대가 이미 적어 둔 내용을 덮어쓰지 않게 한다
+  const f = flatOf(S), def = flatOf(defaults()); meta = {};
+  for (const k in f) meta[k] = { j: f[k], u: def[k] === f[k] ? 0 : 1, s: -1 };
+  saveMeta(); syncStart();
+}
+function syncDisconnect() { syncStop(); SY = null; meta = {}; localStorage.removeItem(SKEY); localStorage.removeItem(MKEY); }
+function syncStop() { clearTimeout(pushT); clearTimeout(retryT); if (es) { es.close(); es = null; } mirror = null; gotSnap = false; syState = 'wait'; }
+function setPath(path, val) {
+  const p = String(path).split('/').filter(Boolean);
+  if (!p.length) { mirror = isObj(val) ? val : {}; return; }
+  let o = mirror;
+  for (let i = 0; i < p.length - 1; i++) { if (!isObj(o[p[i]])) o[p[i]] = {}; o = o[p[i]]; }
+  if (val === null) delete o[p[p.length - 1]]; else o[p[p.length - 1]] = val;
+}
+function syncStart() {
+  syncStop(); if (!SY || !window.EventSource) return;
+  mirror = {};
+  const src = es = new EventSource(roomUrl());
+  const on = (ev, patch) => {
+    if (es !== src) return; let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
+    if (!d || typeof d.path !== 'string') return;
+    if (patch) { if (isObj(d.data)) Object.keys(d.data).forEach(k => setPath(d.path + '/' + k, d.data[k])); } else setPath(d.path, d.data);
+    gotSnap = true; pull(); setSy('on'); schedulePush();
+  };
+  src.addEventListener('put', e => on(e, false));
+  src.addEventListener('patch', e => on(e, true));
+  src.addEventListener('cancel', () => { if (es === src) setSy('err'); });
+  src.onerror = () => {
+    if (es !== src) return; gotSnap = false;
+    if (src.readyState === 2) { setSy(navigator.onLine === false ? 'off' : 'err'); clearTimeout(retryT); retryT = setTimeout(syncStart, 20000); } else setSy('off');
+  };
+}
+// 입력 중인 화면을 건드리지 않도록, 글을 쓰고 있으면 잠시 뒤에 다시 그린다
+function renderLater() {
+  clearTimeout(laterT);
+  const a = document.activeElement, busy = draft || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || drag || sliding;
+  if (busy) laterT = setTimeout(renderLater, 1500); else render();
+}
+function pull() {
+  const got = [];
+  for (const k of Object.keys(mirror).sort((a, b) => (a === 'ord') - (b === 'ord'))) {
+    const r = mirror[k];
+    if (!/^[\w-]{1,80}$/.test(k) || !isObj(r) || typeof r.upd !== 'number') continue;
+    const rj = r.del ? null : r.j, m = meta[k];
+    if (rj !== null && !isStr(rj)) continue;
+    if (m && r.upd === m.u && rj === m.j) { m.s = r.upd; continue; }
+    if (m && (r.upd < m.u || (r.upd === m.u && String(rj) < String(m.j)))) { if (m.s >= m.u) m.s = -1; continue; } // 내 것이 더 최근 → 다시 올린다
+    let v; if (rj !== null) { try { v = JSON.parse(rj); } catch (e) { continue; } if (v === undefined) continue; }
+    applyKey(k, v); meta[k] = { j: rj, u: r.upd, s: r.upd }; got.push(k);
+  }
+  if (got.length) {
+    const f = flatOf(S);
+    for (const k of got) { const m = meta[k]; if (m.j === null) continue; if (k in f) m.j = f[k]; else m.x = 1; } // x: 이 버전이 모르는 항목은 지우지 않고 둔다
+    store(); renderLater();
+  }
+  saveMeta();
+}
+function schedulePush() { if (!SY) return; clearTimeout(pushT); pushT = setTimeout(push, 400); }
+async function push() {
+  if (!SY || pushing || !gotSnap) return;
+  const body = {}, marks = {};
+  for (const k in meta) { const m = meta[k]; if (m.u > m.s && !m.x) { body[k] = m.j === null ? { del: 1, upd: m.u } : { j: m.j, upd: m.u }; marks[k] = m.u; } }
+  if (!Object.keys(body).length) return;
+  pushing = true; const sy = SY;
+  try {
+    const r = await fetch(roomUrl(), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw 0;
+    if (SY === sy) { for (const k in marks) if (meta[k] && meta[k].s < marks[k]) meta[k].s = marks[k]; saveMeta(); }
+    pushing = false; schedulePush();
+  } catch (e) { pushing = false; clearTimeout(pushT); pushT = setTimeout(push, 15000); }
+}
+window.addEventListener('online', () => { if (SY) syncStart(); });
+document.addEventListener('visibilitychange', () => { if (SY && !document.hidden && (!es || es.readyState === 2)) syncStart(); });
+// 연결 링크(#j=코드)로 열었을 때
+function checkJoinLink() {
+  const m = location.hash.match(/^#j=(.+)$/); if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const c = parseCode(decodeURIComponent(m[1]));
+  if (!c || !c.room) return toast('연결 링크가 올바르지 않습니다');
+  if (SY && SY.room === c.room) return;
+  if (!confirm('받은 링크로 두 사람 달력을 연결할까요?' + (SY ? '\n(지금 연결된 공유는 새 것으로 바뀝니다)' : ''))) return;
+  syncConnect(c); render();
+}
+function askMine() {
+  modal(`<h2>이 폰은 누구 폰인가요?</h2><div class="sub">근무를 입력할 때 기본으로 고르는 사람과 알람 기준이 됩니다. 설정에서 바꿀 수 있어요.</div>
+    <div class="row" style="margin-top:14px">${WHOS.map(id => `<button class="pri" data-act="mine" data-id="${id}">${WHO[id]}</button>`).join('')}</div>`);
+}
+function syncModal() {
+  modal(SY ? `<h2>함께 보기 ${syBadge()}</h2>
+    <div class="sub">아래 링크를 상대에게 보내고, 상대가 그 링크를 누르면 두 폰이 같은 달력을 함께 봅니다. 이 링크를 가진 사람은 달력을 볼 수 있으니 둘만 가지고 계세요.</div>
+    <label>연결 링크</label><textarea id="syLink" readonly>${esc(joinLink())}</textarea>
+    <div class="row" style="margin-top:12px"><button class="danger fit" data-act="sync-off">연결 끊기</button><button data-act="close">닫기</button><button class="pri" data-act="copy" data-id="syLink">링크 복사</button></div>`
+    : `<h2>함께 보기 연결</h2>
+    <div class="sub">두 사람 폰에서 같은 달력을 실시간으로 함께 봅니다. 둘 중 한 사람이 "처음 만들기"를 하고, 나온 링크를 상대에게 보내면 됩니다.</div>
+    <h3>처음 만들기</h3>
+    <input id="syUrl" autocapitalize="off" autocomplete="off" placeholder="가계부 연결 코드(TAERIN-…) 또는 Firebase 주소">
+    <div class="sub" style="margin-top:4px">태린 가계부의 연결 코드를 붙여 넣으면 같은 Firebase 를 쓰되, 가계부와 섞이지 않는 달력 전용 방을 새로 만듭니다.</div>
+    <button class="pri" style="width:100%;margin-top:8px" data-act="sync-make">만들기</button>
+    <h3>받은 링크로 합류하기</h3>
+    <input id="syCode" autocapitalize="off" autocomplete="off" placeholder="받은 연결 링크 또는 코드 (CAL-…)">
+    <div class="sub" style="margin-top:4px">이 폰에 이미 적어 둔 내용이 있으면 상대 달력과 합쳐집니다.</div>
+    <div class="row" style="margin-top:8px"><button data-act="close">닫기</button><button class="pri" data-act="sync-join">연결하기</button></div>`);
+  return false;
+}
+const SYNC_ACT = {
+  'sync-open': syncModal,
+  'sync-make': () => {
+    const raw = $('#syUrl').value, c = parseCode(raw), url = c ? c.url : cleanUrl(raw);
+    if (!url) { toast('주소나 코드가 올바르지 않습니다'); return false; }
+    const b = new Uint8Array(24); crypto.getRandomValues(b);
+    syncConnect({ url, room: [...b].map(x => x.toString(16).padStart(2, '0')).join('') }); syncModal(); render(); return false;
+  },
+  'sync-join': () => {
+    const c = parseCode($('#syCode').value);
+    if (!c || !c.room) { toast('달력 연결 링크(CAL-…)가 아닙니다'); return false; }
+    syncConnect(c); closeModal(); toast('연결했습니다');
+  },
+  'sync-off': () => { if (!confirm('함께 보기 연결을 끊을까요? 이 폰에 있는 내용은 그대로 남습니다.')) return false; syncDisconnect(); closeModal(); },
+};
+
 /* ===== 동작 ===== */
-function dayData() { return S.days[ui.sel] = S.days[ui.sel] || {}; }
-function cleanDay() { const d = S.days[ui.sel]; if (d && !d.leave && !d.sticker && !(d.extra && d.extra.length) && !Object.values(d.ot || {}).some(Boolean)) delete S.days[ui.sel]; }
+function dayData() { const o = D(edId()); return o[ui.sel] = o[ui.sel] || {}; }
+function cleanDay() { const o = D(edId()), d = o[ui.sel]; if (d && !d.leave && !d.sticker && !(d.extra && d.extra.length) && !Object.values(d.ot || {}).some(Boolean)) delete o[ui.sel]; }
 function goto(d) { ui.sel = ymd(d); ui.y = d.getFullYear(); ui.m = d.getMonth(); }
 function shiftMonth(n) { const d = new Date(ui.y, ui.m + n, 1); ui.y = d.getFullYear(); ui.m = d.getMonth(); }
 // 달 넘김: 옆 달 화면이 밀려 들어오는 애니메이션
@@ -663,20 +865,24 @@ const ACT = {
   tab: id => { ui.tab = id; ui.sheet = false; if ($('#dlg').open) closeModal(); },
   month: id => { if (ui.tab === 'cal' && $('#track')) { slide(+id); return false; } shiftMonth(+id); },
   today: () => goto(new Date()),
-  pick: id => { goto(parse(id)); if (ui.tab === 'cal' && !ui.edit) { ui.sheet = true; if (ui.calId === 'me' && memosOn(id).length) ui.dayTab = 'memo'; } },
+  pick: id => { goto(parse(id)); if (ui.tab === 'cal' && !ui.edit) { ui.sheet = true; if (memosOn(id).length) ui.dayTab = 'memo'; } },
   day: id => goto(addDays(parse(ui.sel), +id)),
-  'goto-day': id => { goto(parse(id)); ui.tab = 'cal'; ui.dayTab = 'memo'; ui.calId = 'me'; ui.sheet = true; },
+  'goto-day': id => { goto(parse(id)); ui.tab = 'cal'; ui.dayTab = 'memo'; ui.sheet = true; },
   'day-tab': id => { ui.dayTab = id; },
   'rep-tab': id => { ui.repTab = id; },
   'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; closeModal(); },
   'menu-open': () => {
-    modal(`<h2>메뉴</h2><div class="list">${S.calendars.length < 2 ? '' : S.calendars.map(c => `<div data-act="menu-cal" data-id="${c.id}" style="cursor:pointer"><span class="dot" style="background:${esc(c.color)}"></span><span class="grow">${esc(c.name)}</span>${c.id === ui.calId ? '<b>✓</b>' : ''}</div>`).join('')}</div>
-      <button style="width:100%;margin-top:10px" data-act="cal-edit" data-id="${curCal().id}">패턴 · 미루기 편집</button>
+    modal(`<h2>메뉴</h2>
+      <div class="row">${WHOS.map(id => `<button data-act="cal-edit" data-id="${id}">${WHO[id]} 패턴 · 미루기</button>`).join('')}</div>
+      <button style="width:100%;margin-top:8px" data-act="sync-open">👥 함께 보기 연결 ${SY ? '(연결됨)' : ''}</button>
       <button class="${ui.edit ? 'on' : ''}" style="width:100%;margin-top:8px" data-act="edit-mode">✏️ 하루씩 빠른 입력 ${ui.edit ? '끄기' : '켜기'}</button>
       <div class="row" style="margin-top:8px"><button data-act="tab" data-id="set">⚙️ 설정</button><button data-act="close">닫기</button></div>`);
     return false;
   },
-  'menu-cal': id => { ui.calId = id; closeModal(); },
+  who: id => { ui.who = id; S.settings.view = id; store(); },
+  ed: id => { ui.ed = id; },
+  mine: id => { S.settings.mine = id; ui.ed = ''; store(); closeModal(); },
+  'memo-who': id => { syncMemo(); draft.who = id; memoModal(); return false; },
   'set-shift': id => {
     const cal = curCal();
     if (id === '__auto') delete cal.overrides[ui.sel]; else cal.overrides[ui.sel] = id;
@@ -708,7 +914,6 @@ const ACT = {
   },
   'memo-del': () => { S.memos = S.memos.filter(m => m.id !== draft.id); save(); closeModal(); },
   // 근무표
-  'cal-new': () => openDraft('cal', { id: uid(), name: '', color: '#10b981', pattern: null, pushes: [], overrides: {} }, calModal),
   'cal-edit': id => openDraft('cal', JSON.parse(JSON.stringify(S.calendars.find(c => c.id === id))), calModal),
   'seq-add': id => { syncCal(); draft.pattern.seq.push(id); calModal(); return false; },
   'seq-pop': () => { syncCal(); draft.pattern.seq.pop(); calModal(); return false; },
@@ -722,32 +927,12 @@ const ACT = {
   'cal-save': () => {
     syncCal();
     if (!draft.pattern.seq.length) draft.pattern = null;
-    const i = S.calendars.findIndex(c => c.id === draft.id);
-    if (i >= 0) S.calendars[i] = draft; else S.calendars.push(draft);
+    const c = calOf(draft.id); c.pattern = draft.pattern; c.pushes = draft.pushes;
     save(); closeModal(); toast('저장했습니다');
-  },
-  'cal-del': () => {
-    if (!confirm(`'${draft.name}' 근무표를 삭제할까요?`)) return false;
-    S.calendars = S.calendars.filter(c => c.id !== draft.id); if (ui.calId === draft.id) ui.calId = 'me';
-    save(); closeModal();
-  },
-  'teams-open': () => {
-    const c = me();
-    if (!c.pattern) { toast('먼저 내 근무에 패턴을 설정하세요'); return false; }
-    const n = c.pattern.seq.length;
-    modal(`<h2>다른 조 자동 생성</h2><div class="sub">내 근무(${n}일 주기)와 같은 패턴을 며칠씩 밀어 다른 조의 근무표를 만듭니다. 예: 4조 3교대 8일 주기면 조 수 4, 간격 2일.</div>
-      <div class="row"><div><label>전체 조 수(내 조 포함)</label><input type="number" id="tmN" min="2" max="12" value="${Math.min(4, Math.max(2, Math.round(n / 2)))}"></div><div><label>조 사이 간격(일)</label><input type="number" id="tmGap" min="1" value="${Math.max(1, Math.round(n / Math.min(4, Math.max(2, Math.round(n / 2)))))}"></div></div>
-      <div class="row" style="margin-top:16px"><button data-act="close">취소</button><button class="pri" data-act="teams-make">만들기</button></div>`);
-    return false;
-  },
-  'teams-make': () => {
-    const c = me(), n = Math.min(12, Math.max(2, +$('#tmN').value || 2)), gap = Math.max(1, +$('#tmGap').value || 1), L = c.pattern.seq.length;
-    for (let i = 1; i < n; i++) S.calendars.push({ id: uid(), name: `${i + 1}조`, color: COLORS[i % COLORS.length], pushes: JSON.parse(JSON.stringify(c.pushes)), overrides: {}, pattern: { ...c.pattern, seq: [...c.pattern.seq], startIndex: (((c.pattern.startIndex || 0) - gap * i) % L + L) % L } });
-    save(); closeModal(); toast(`${n - 1}개 조를 만들었습니다`);
   },
   'share-open': () => {
     modal(`<h2>공유</h2><div class="list">
-      <div data-act="cal-share" data-id="${curCal().id}" style="cursor:pointer"><span class="grow"><b>🔗 링크로 보내기</b><div class="sub">상대가 링크나 코드로 내 근무표를 가져갈 수 있어요</div></span></div>
+      <div data-act="sync-open" style="cursor:pointer"><span class="grow"><b>👥 함께 보기 연결</b><div class="sub">두 사람 폰에서 같은 달력을 실시간으로 함께 봐요 ${SY ? '· 연결됨' : ''}</div></span></div>
       <div data-act="capture" style="cursor:pointer"><span class="grow"><b>🖼️ 캡처로 보내기</b><div class="sub">이번 달 달력을 이미지로 저장하거나 공유해요</div></span></div></div>
       <button style="width:100%;margin-top:12px" data-act="close">닫기</button>`);
     return false;
@@ -760,19 +945,7 @@ const ACT = {
     });
     closeModal(); return false;
   },
-  'cal-share': id => {
-    const code = shareCode(S.calendars.find(c => c.id === id)), link = location.origin + location.pathname + '#import=' + encodeURIComponent(code);
-    modal(`<h2>근무표 공유</h2><div class="sub">아래 링크나 코드를 상대에게 보내면, 상대 앱의 "공유 코드로 가져오기"에서 내 근무표를 볼 수 있습니다.</div>
-      <label>링크</label><textarea id="shLink" readonly>${esc(link)}</textarea><label>코드</label><textarea id="shCode" readonly>${esc(code)}</textarea>
-      <div class="row" style="margin-top:12px"><button data-act="close">닫기</button><button data-act="copy" data-id="shCode">코드 복사</button><button class="pri" data-act="copy" data-id="shLink">링크 복사</button></div>`);
-    return false;
-  },
   copy: id => { const v = $('#' + id).value; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('복사했습니다'), () => { $('#' + id).select(); toast('선택된 내용을 복사하세요'); }); return false; },
-  'import-open': () => { modal(`<h2>공유 코드로 가져오기</h2><textarea id="imCode" placeholder="공유받은 코드나 링크를 붙여넣으세요" style="min-height:120px"></textarea><div class="row" style="margin-top:12px"><button data-act="close">취소</button><button class="pri" data-act="import-do">가져오기</button></div>`); return false; },
-  'import-do': () => {
-    try { const c = importCode($('#imCode').value); closeModal(); toast(`'${c.name}' 근무표를 가져왔습니다`); }
-    catch (e) { toast('코드가 올바르지 않습니다'); return false; }
-  },
   // 근무 종류
   'type-new': () => openDraft('type', { id: uid(), name: '', short: '', color: '#0ea5e9', start: '09:00', end: '18:00', breakMin: 60, off: false, plain: false, hidden: false, wage: '', allow: '', daily: '' }, typeModal),
   'type-edit': id => openDraft('type', { ...typeById(id) }, typeModal),
@@ -829,17 +1002,19 @@ const ACT = {
     pickFile('.json,application/json', text => {
       try {
         const o = JSON.parse(text);
-        if (!o || !Array.isArray(o.types) || !Array.isArray(o.calendars) || !o.calendars.length || o.calendars[0].id !== 'me') throw 0;
-        if (!confirm('현재 데이터를 백업 파일 내용으로 바꿉니다. 계속할까요?')) return;
-        localStorage.setItem(KEY, text); S = load(); ui.calId = 'me'; render(); toast('복원했습니다');
+        if (!o || !Array.isArray(o.types) || !Array.isArray(o.calendars) || !o.calendars.length) throw 0;
+        if (!confirm('현재 데이터를 백업 파일 내용으로 바꿉니다.' + (SY ? ' 함께 보는 상대 폰의 달력도 같이 바뀝니다.' : '') + ' 계속할까요?')) return;
+        const who = S.settings.mine; localStorage.setItem(KEY, text); S = load(); if (who) S.settings.mine = who; save(); render(); toast('복원했습니다');
       } catch (e) { toast('백업 파일이 올바르지 않습니다'); }
     });
     return false;
   },
-  reset: () => { if (!confirm('모든 근무표와 메모가 삭제됩니다. 초기화할까요?')) return false; S = defaults(); ui.calId = 'me'; save(); },
+  reset: () => { if (!confirm('모든 근무표와 메모가 삭제됩니다.' + (SY ? ' 함께 보는 상대 폰에서도 지워집니다.' : '') + ' 초기화할까요?')) return false; const who = S.settings.mine; S = defaults(); S.settings.mine = who; save(); },
+  ...SYNC_ACT,
 };
 const CH = {
-  calId: el => { ui.calId = el.value; },
+  ed: el => { ui.ed = el.value; if (ui.who !== 'all') { ui.who = el.value; S.settings.view = el.value; store(); } },
+  mine: el => { S.settings.mine = el.value; ui.ed = ''; store(); },
   q: el => { ui.q = el.value; },
   label: el => { ui.label = el.value; },
   ot: el => { const d = dayData(); d.ot = d.ot || {}; const v = Math.max(0, +el.value || 0); if (v) d.ot[el.dataset.id] = v; else delete d.ot[el.dataset.id]; cleanDay(); save(); },
@@ -901,15 +1076,12 @@ document.addEventListener('pointercancel', dragEnd);
 
 /* ===== 시작 ===== */
 function boot() {
-  const m = location.hash.match(/^#import=(.+)$/);
-  if (m) {
-    history.replaceState(null, '', location.pathname);
-    try { if (confirm('공유받은 근무표를 가져올까요?')) { const c = importCode(m[1]); ui.calId = c.id; toast(`'${c.name}' 근무표를 가져왔습니다`); } }
-    catch (e) { toast('공유 링크가 올바르지 않습니다'); }
-  }
   render();
+  checkJoinLink();
+  if (SY) syncStart();
+  if (!S.settings.mine && !$('#dlg').open) askMine();
   alarmTick(); setInterval(alarmTick, 20000);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-window.__app = { get S() { return S; }, ui, shiftOf, holidaysOf, lunar, typeMinutes, dayInfo, stats, periodDates, memosOn, alarmMatches, dueAlarms, shareCode, importCode, buildICS, parseICS, captureMonth, monthDates, newMemo, render, save, defaults, ACT };
+window.__app = { get S() { return S; }, ui, shiftOf, holidaysOf, lunar, typeMinutes, dayInfo, stats, periodDates, memosOn, alarmMatches, dueAlarms, buildICS, flatOf, sync: () => ({ SY, meta, syState }), parseICS, captureMonth, monthDates, newMemo, render, save, defaults, ACT };
 boot();
