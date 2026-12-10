@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-7'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-8'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -1044,14 +1044,17 @@ const cpById = id => (S.coupons || []).find(c => c.id === id);
 const liShown = () => (S.items || []).filter(x => x.list === (ui.liTab === 'todo' ? 'todo' : 'shop') && (ui.who === 'all' || x.who === 'all' || x.who === ui.who));
 function viewList() {
   const todo = ui.liTab === 'todo', n = k => (S.items || []).filter(x => x.list === k && !x.done && (ui.who === 'all' || x.who === 'all' || x.who === ui.who)).length;
-  const all = liShown(), open = all.filter(x => !x.done).sort((a, b) => a.at - b.at), done = all.filter(x => x.done).sort((a, b) => b.done - a.done);
-  const row = x => `<div class="li ${x.done ? 'done' : ''}"><input type="checkbox" class="fit" data-ch="li-done" data-id="${x.id}" ${x.done ? 'checked' : ''} aria-label="완료"><span class="grow" data-act="li-edit" data-id="${x.id}">${esc(x.text)}</span><span class="tag fit">${x.who === 'all' ? '함께' : WHO[x.who]}</span></div>`;
+  // 적은 날짜별로 묶는다 (최근 날짜가 위)
+  const groups = {};
+  for (const x of liShown().sort((a, b) => a.at - b.at)) (groups[ymd(new Date(x.at || Date.now()))] = groups[ymd(new Date(x.at || Date.now()))] || []).push(x);
+  const tds = ymd(new Date()), head = ds => { const d = parse(ds); return `${d.getMonth() + 1}. ${d.getDate()}. (${DOW[d.getDay()]})${ds === tds ? ' · 오늘' : ''}`; };
+  const row = x => `<div class="li ${x.done ? 'done' : ''}"><input type="checkbox" class="fit" data-ch="li-done" data-id="${x.id}" ${x.done ? 'checked' : ''} aria-label="완료"><button class="ghost fit libin" data-act="li-bin" data-id="${x.id}" aria-label="지우기" title="지우기">🗑️</button><span class="grow" data-act="li-edit" data-id="${x.id}">${esc(x.text)}</span><span class="tag fit">${x.who === 'all' ? '함께' : WHO[x.who]}</span></div>`;
+  const body = Object.keys(groups).sort().reverse().map(ds => `<h3 class="lih">${head(ds)}</h3><div class="lis">${groups[ds].map(row).join('')}</div>`).join('');
   return `${backBar('장보기 · 할 일')}
   <div class="who">${whoChips(ui.who, 'who')}</div>
   <div class="card"><div class="subtabs" style="margin:0 0 10px">${[['shop', `🛒 장보기 ${n('shop') || ''}`], ['todo', `✅ 할 일 ${n('todo') || ''}`]].map(([k, t]) => `<button class="${(todo ? 'todo' : 'shop') === k ? 'on' : ''}" data-act="li-tab" data-id="${k}">${t}</button>`).join('')}</div>
     <div class="row"><input id="liText" maxlength="200" enterkeyhint="done" placeholder="${todo ? '할 일을 적고 추가' : '살 것을 적고 추가 (예: 우유 2개)'}"><button class="fit pri" data-act="li-add">추가</button></div>
-    <div class="lis">${open.map(row).join('') || `<div class="sub" style="padding:14px 0;text-align:center">${todo ? '할 일이 없습니다' : '살 것이 없습니다'}</div>`}</div>
-    ${done.length ? `<h3>끝낸 것 ${done.length}</h3><div class="lis">${done.map(row).join('')}</div><button style="width:100%;margin-top:10px" data-act="li-clear">끝낸 것 지우기</button>` : ''}</div>`;
+    ${body || `<div class="sub" style="padding:14px 0;text-align:center">${todo ? '할 일이 없습니다' : '살 것이 없습니다'}</div>`}</div>`;
 }
 const LIST_ACT = {
   'li-tab': id => { ui.liTab = id; },
@@ -1077,7 +1080,7 @@ const LIST_ACT = {
     closeModal();
   },
   'li-del': () => { S.items = (S.items || []).filter(i => i.id !== draft.id); save(); closeModal(); },
-  'li-clear': () => { const ids = liShown().filter(x => x.done).map(x => x.id); S.items = S.items.filter(x => !ids.includes(x.id)); save(); },
+  'li-bin': id => { S.items = (S.items || []).filter(i => i.id !== id); save(); },
 };
 const COUPON_ACT = {
   'cp-tab': id => { ui.cpTab = id; },

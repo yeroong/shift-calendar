@@ -221,3 +221,5 @@ html{overscroll-behavior-y:contain}
 .li input[type=checkbox]{width:20px;height:20px}
 .li .grow{cursor:pointer;overflow-wrap:anywhere}
 .li.done .grow{text-decoration:line-through;color:var(--sub)}
+.lih{margin:14px 0 2px;font-size:calc(12px*var(--ts));color:var(--sub);font-weight:500}
+.libin{padding:2px 4px;font-size:calc(15px*var(--ts));opacity:.75}
