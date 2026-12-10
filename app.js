@@ -90,6 +90,11 @@ function load() {
       s.calendars = WHOS.map(id => s.calendars.find(c => c.id === id) || newCal(id));
       s.days = { tw: (s.days || {}).tw || {}, yr: (s.days || {}).yr || {} };
       for (const m of s.memos || []) if (!WHO[m.who] && m.who !== 'all') m.who = 'yr';
+      { // 근무는 태원 근무 하나만 쓴다: 예린 쪽에 들어가 있던 근무·근태를 태원 쪽으로 옮긴다
+        const [a, b] = s.calendars, has = c => !!(c.pattern || (c.pushes || []).length || Object.keys(c.overrides || {}).length);
+        if (has(b)) { if (!has(a)) Object.assign(a, { pattern: b.pattern, pushes: b.pushes, overrides: b.overrides }); Object.assign(b, { pattern: null, pushes: [], overrides: {} }); }
+        if (Object.keys(s.days.yr).length) { s.days.tw = { ...s.days.yr, ...s.days.tw }; s.days.yr = {}; }
+      }
       return { ...d, ...s, settings: { ...d.settings, ...s.settings } }; }
   } catch (e) { /* 손상된 데이터는 기본값으로 */ }
   return defaults();
@@ -104,11 +109,12 @@ let draft = null, draftKind = '', modalKind = '';
 const typeById = id => S.types.find(t => t.id === id);
 const calOf = id => S.calendars.find(c => c.id === id) || S.calendars[0];
 const mine = () => S.settings.mine || 'yr';              // 이 폰을 쓰는 사람
-const edId = () => ui.who !== 'all' ? ui.who : (ui.ed || mine()); // 지금 입력·편집하는 사람
+const edId = () => 'tw';                                 // 근무는 태원 근무 하나만 쓴다
+const memoWho = () => ui.who !== 'all' ? ui.who : mine(); // 새 메모의 기본 주인
 const curCal = () => calOf(edId());
-const me = () => calOf(mine());
+const me = () => calOf('tw');
 const D = id => S.days[id] || (S.days[id] = {});
-const viewIds = () => ui.who === 'all' ? WHOS : [ui.who];
+const viewIds = () => ['tw'];
 
 /* ===== 근무 계산 ===== */
 function patternShift(cal, ds) {
@@ -227,7 +233,7 @@ function memoOn(m, ds) {
   const r = m.repeat;
   if (ds < m.date || !r || r.kind === 'none') return false;
   const d = parse(ds);
-  if (r.kind === 'shift') return (r.ids || []).includes(shiftOf(calOf(m.who === 'all' ? mine() : m.who), ds));
+  if (r.kind === 'shift') return (r.ids || []).includes(shiftOf(me(), ds));
   if (r.kind === 'dow') return (r.dows || []).includes(d.getDay());
   if (r.kind === 'date') return d.getDate() === parse(m.date).getDate();
   return false;
@@ -314,14 +320,14 @@ function viewCal() {
     <button class="ghost" data-act="tab" data-id="memos" aria-label="메모 모아보기" title="메모 모아보기">📄</button>
     <button class="ghost" data-act="share-open" aria-label="함께 보기 · 공유" title="함께 보기 · 공유">🔗</button>
     <button class="ghost" data-act="tab" data-id="rep" aria-label="보고서" title="보고서">📊</button></div>
-  <div class="who">${[['all', '함께'], ['tw', '태원'], ['yr', '예린']].map(([k, n]) => `<button class="${ui.who === k ? 'on' : ''}" data-act="who" data-id="${k}">${n}</button>`).join('')}${ui.who === 'all' ? '<span class="sub lg">왼쪽 태원 · 오른쪽 예린</span>' : ''}${syBadge()}</div>
+  <div class="who">${[['all', '함께'], ['tw', '태원'], ['yr', '예린']].map(([k, n]) => `<button class="${ui.who === k ? 'on' : ''}" data-act="who" data-id="${k}">${n}</button>`).join('')}${syBadge()}</div>
   <div class="grid">${dow}</div>
   <div id="pager"><div id="track">${P(-1)}${P(0)}${P(1)}</div></div>
   ${st.showMonthMemo ? `<input class="mmemo" data-ch="monthMemo" placeholder="월별 메모" aria-label="월별 메모" value="${esc(S.monthMemo[mk] || '')}">` : ''}
   ${ui.edit ? dayPanel(cal) + '<button class="pri" style="margin:0 10px 10px;width:calc(100% - 20px)" data-act="edit-mode">빠른 입력 끝내기</button>' : ''}`;
 }
 function dayPanel(cal) {
-  const d = parse(ui.sel), ds = ui.sel, cur = shiftOf(cal, ds), day = D(cal.id)[ds] || {}, all = ui.who === 'all';
+  const d = parse(ui.sel), ds = ui.sel, cur = shiftOf(cal, ds), day = D(cal.id)[ds] || {}, all = false;
   const l = lunar(d), hn = holidayName(d), isOv = ds in cal.overrides, info = dayInfo(cal, ds), t = info.t;
   let h = `<div class="card">
     <div class="row"><button class="ghost fit" data-act="day" data-id="-1" aria-label="이전 날">‹</button>
@@ -334,7 +340,7 @@ function dayPanel(cal) {
   if (!ui.edit) h += `<div class="subtabs">${[['memo', '메모'], ['shift', '근무']].map(([k, n]) => `<button class="${ui.dayTab === k ? 'on' : ''}" data-act="day-tab" data-id="${k}">${n}</button>`).join('')}</div>`;
   if (ui.dayTab === 'shift') {
     if (all) h += `<div class="who in"><span class="sub">누구 근무를 입력할까요?</span>${WHOS.map(id => `<button class="${cal.id === id ? 'on' : ''}" data-act="ed" data-id="${id}">${WHO[id]}</button>`).join('')}</div>`;
-    h += `<h3>${ui.edit ? '빠른 입력: 근무를 누르면 다음 날로 넘어갑니다' : WHO[cal.id] + ' 근무 선택'}</h3><div class="chips">`
+    h += `<h3>${ui.edit ? '빠른 입력: 근무를 누르면 다음 날로 넘어갑니다' : '근무 선택'}</h3><div class="chips">`
       + S.types.filter(x => !x.hidden || x.id === cur).map(x => `<button class="chip ${x.id === cur ? 'cur' : ''}" style="background:${esc(x.color)};color:${textOn(x.color)}" data-act="set-shift" data-id="${x.id}">${esc(x.name)}</button>`).join('')
       + `<button class="chip plain" data-act="set-shift" data-id="">없음</button>${isOv ? '<button class="chip plain" data-act="set-shift" data-id="__auto">패턴으로</button>' : ''}
       ${cal.pattern && !ui.edit ? '<button class="chip plain" data-act="push-day" title="이 날부터 패턴을 하루 미룹니다">» 미루기</button>' : ''}</div>`;
@@ -401,11 +407,11 @@ function viewRep() {
       <div class="sub" style="margin-top:6px">급여일 매월 ${S.settings.payday}일 · 시급과 가산율은 설정에서 바꿉니다. 실제 급여와 다를 수 있습니다.</div></div>`;
   } else {
     const yearUsed = Object.entries(D(cal.id)).filter(([k, v]) => k.startsWith(ui.y + '-') && v.leave).reduce((a, [, v]) => a + (+(S.leaveTypes.find(x => x.id === v.leave) || {}).days || 0), 0);
-    body = `<div class="card"><h2>${ui.y}년 ${WHO[cal.id]} 연차</h2><div class="kpi"><div><span class="sub">총 연차</span><b>${S.settings.leaveTotal}일</b></div><div><span class="sub">사용</span><b>${yearUsed}일</b></div><div><span class="sub">잔여</span><b>${S.settings.leaveTotal - yearUsed}일</b></div><div><span class="sub">이번 기간 사용</span><b>${r.leaveDays}일</b></div></div></div>
+    body = `<div class="card"><h2>${ui.y}년 연차</h2><div class="kpi"><div><span class="sub">총 연차</span><b>${S.settings.leaveTotal}일</b></div><div><span class="sub">사용</span><b>${yearUsed}일</b></div><div><span class="sub">잔여</span><b>${S.settings.leaveTotal - yearUsed}일</b></div><div><span class="sub">이번 기간 사용</span><b>${r.leaveDays}일</b></div></div></div>
       <div class="card"><h2>근태 내역</h2>${S.leaveTypes.filter(x => r.leaves[x.id]).map(x => `<div style="margin-bottom:10px"><b>${esc(x.name)}</b> ${r.leaves[x.id].length}회<div class="sub" style="font-size:13px">${dl(r.leaves[x.id])}</div></div>`).join('') || '<div class="sub">이번 기간에 기록된 근태가 없습니다</div>'}</div>`;
   }
   return `${backBar('보고서')}${monthNav()}
-  <div class="card"><div class="row">${calSelect()}<span class="sub fit">${f(dates[0])} ~ ${f(dates[dates.length - 1])}</span></div>
+  <div class="card"><div class="row"><span class="sub">${f(dates[0])} ~ ${f(dates[dates.length - 1])}</span></div>
     <div class="subtabs" style="margin-bottom:0">${[['work', '이달 근무'], ['leave', '근태']].map(([k, n]) => `<button class="${ui.repTab === k ? 'on' : ''}" data-act="rep-tab" data-id="${k}">${n}</button>`).join('')}</div></div>${body}`;
 }
 function viewMemos() {
@@ -426,7 +432,7 @@ function viewSet() {
   const sel = (k, label, opts) => `<div><label>${label}</label><select data-ch="set" data-k="${k}">${opts.map(([v, n]) => `<option value="${v}" ${String(s[k]) === String(v) ? 'selected' : ''}>${n}</option>`).join('')}</select></div>`;
   return `<div class="card"><h2>함께 보기</h2>
     <div class="row"><div><label>이 폰을 쓰는 사람</label><select data-ch="mine">${WHOS.map(id => `<option value="${id}" ${id === mine() ? 'selected' : ''}>${WHO[id]}</option>`).join('')}</select></div><div><label>실시간 공유</label><button style="width:100%" data-act="sync-open">${SY ? '연결됨 · 관리' : '연결하기'}</button></div></div>
-    <div class="sub" style="margin-top:6px">알람과 "오늘" 화면은 이 폰을 쓰는 사람의 근무를 기준으로 합니다.</div></div>
+    <div class="sub" style="margin-top:6px">근무는 태원 근무 하나를 함께 보고, 메모는 누구 것인지 나눠 적습니다. 새 메모는 이 폰을 쓰는 사람 것으로 시작합니다.</div></div>
   <div class="card"><h2>근무 종류</h2>
     <div class="list">${S.types.map((t, i) => `<div style="${t.hidden ? 'opacity:.45' : ''}">${badge(t.id)}<span class="grow">${esc(t.name)}<div class="sub">${t.off ? '휴무' : `${t.start}~${t.end} · 휴게 ${t.breakMin}분`}${t.hidden ? ' · 감춤' : ''}</div></span>
       <button class="ghost fit" data-act="type-move" data-id="${t.id}" data-x="-1" aria-label="위로" ${i ? '' : 'disabled'}>↑</button><button class="ghost fit" data-act="type-move" data-id="${t.id}" data-x="1" aria-label="아래로" ${i < S.types.length - 1 ? '' : 'disabled'}>↓</button>
@@ -459,7 +465,7 @@ const dowChips = (dows, act) => `<div class="chips dowpick">${DOW.map((n, i) => 
 const toggle = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); };
 function calModal() {
   const c = draft, p = c.pattern || { seq: [], start: ui.sel, startIndex: 0 };
-  modal(`<h2>${WHO[c.id]} 근무 패턴</h2>
+  modal(`<h2>근무 패턴</h2>
     <h3>반복 패턴</h3>
     <select data-ch="preset"><option value="">기본 패턴에서 고르기…</option>${PRESETS.map((x, i) => `<option value="${i}">${esc(x.name)}</option>`).join('')}</select>
     <label>패턴 순서 (${p.seq.length}일 주기) — 아래 근무를 눌러 순서대로 추가</label>
@@ -600,7 +606,7 @@ function pickFile(accept, cb) {
   f.onchange = () => { const file = f.files[0]; if (!file) return; const r = new FileReader(); r.onload = () => cb(String(r.result)); r.readAsText(file); };
   f.click();
 }
-const newMemo = (date, over) => ({ id: uid(), who: edId(), date, text: '', color: COLORS[0], url: '', todo: false, done: {}, label: '', allDay: false, start: '13:00', end: '14:00', alarm: '', repeat: { kind: 'none', ids: [], dows: [] }, ...over });
+const newMemo = (date, over) => ({ id: uid(), who: memoWho(), date, text: '', color: COLORS[0], url: '', todo: false, done: {}, label: '', allDay: false, start: '13:00', end: '14:00', alarm: '', repeat: { kind: 'none', ids: [], dows: [] }, ...over });
 
 /* ===== 알람 ===== */
 function notify(title, body) {
@@ -805,7 +811,7 @@ function checkJoinLink() {
   syncConnect(c); render();
 }
 function askMine() {
-  modal(`<h2>이 폰은 누구 폰인가요?</h2><div class="sub">근무를 입력할 때 기본으로 고르는 사람과 알람 기준이 됩니다. 설정에서 바꿀 수 있어요.</div>
+  modal(`<h2>이 폰은 누구 폰인가요?</h2><div class="sub">새 메모를 적을 때 기본으로 고르는 사람이 됩니다. 설정에서 바꿀 수 있어요.</div>
     <div class="row" style="margin-top:14px">${WHOS.map(id => `<button class="pri" data-act="mine" data-id="${id}">${WHO[id]}</button>`).join('')}</div>`);
 }
 function syncModal() {
@@ -873,7 +879,7 @@ const ACT = {
   'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; closeModal(); },
   'menu-open': () => {
     modal(`<h2>메뉴</h2>
-      <div class="row">${WHOS.map(id => `<button data-act="cal-edit" data-id="${id}">${WHO[id]} 패턴 · 미루기</button>`).join('')}</div>
+      <button style="width:100%" data-act="cal-edit" data-id="tw">패턴 · 미루기 편집</button>
       <button style="width:100%;margin-top:8px" data-act="sync-open">👥 함께 보기 연결 ${SY ? '(연결됨)' : ''}</button>
       <button class="${ui.edit ? 'on' : ''}" style="width:100%;margin-top:8px" data-act="edit-mode">✏️ 하루씩 빠른 입력 ${ui.edit ? '끄기' : '켜기'}</button>
       <div class="row" style="margin-top:8px"><button data-act="tab" data-id="set">⚙️ 설정</button><button data-act="close">닫기</button></div>`);
@@ -1078,7 +1084,7 @@ document.addEventListener('pointercancel', dragEnd);
 function boot() {
   render();
   checkJoinLink();
-  if (SY) syncStart();
+  if (SY) { track(); syncStart(); }
   if (!S.settings.mine && !$('#dlg').open) askMine();
   alarmTick(); setInterval(alarmTick, 20000);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
