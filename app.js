@@ -60,6 +60,7 @@ function defaults() {
     alarms: [],      // { id,time,on,shiftIds,dows,cond,day,memo }
     leaveTypes: [{ id: 'L1', name: '연차', days: 1, paid: true }, { id: 'L2', name: '반차', days: 0.5, paid: true }, { id: 'L3', name: '병가', days: 0, paid: false }],
     otTypes: [{ id: 'ot1', name: '오버타임 1', rate: 1.5 }, { id: 'ot2', name: '오버타임 2', rate: 2 }],
+    coupons: [],     // { id,name,shop,exp,code,memo,img(사진 판 번호, 없으면 0),used(사용한 때, 아니면 0),at }
     settings: {
       weekStart: 0, lunar: true, lunarAlways: false, holidays: true, theme: 'auto', firstTab: 'cal', sixWeeks: false, showPayday: true, showMonthMemo: true,
       showAdjacent: true, showOt: true, showWeekNo: false, showChanged: true, shape: 'circle', fontScale: 1, textSize: 2,
@@ -100,7 +101,7 @@ function load() {
   return defaults();
 }
 function store() { localStorage.setItem(KEY, JSON.stringify(S)); }
-function save() { store(); if (SY) { track(); schedulePush(); } }
+function save() { store(); if (SY) { track(); schedulePush(); flushImgs(); } }
 
 const today = new Date();
 const ui = { sheet: false, tab: S.settings.firstTab === 'team' ? 'cal' : S.settings.firstTab, y: today.getFullYear(), m: today.getMonth(), sel: ymd(today), who: S.settings.view || 'all', ed: '', edit: false, dayTab: 'shift', repTab: 'work', q: '', label: '' };
@@ -260,8 +261,8 @@ function badge(id, quiet) {
 function render() {
   const r = document.documentElement, st = S.settings;
   r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15); r.style.setProperty('--ts', TS[st.textSize] || TS[2]);
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && (ui.tab === 'rep' || ui.tab === 'memos'))));
-  $('#app').innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos })[ui.tab]();
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && ['rep', 'memos', 'coupon'].includes(ui.tab))));
+  $('#app').innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, rep: viewRep, memos: viewMemos, coupon: viewCoupon })[ui.tab]();
   const pg = $('#pager'); if (pg) { pg.style.transition = 'none'; pg.style.height = $('#grid').offsetHeight + 'px'; }
   fitDayList();
   const d = $('#dlg');
@@ -701,6 +702,7 @@ function flatOf(s) {
   s.memos.forEach(m => put('m_' + m.id, m));
   for (const [k, v] of Object.entries(s.monthMemo)) put('q_' + k, v);
   put('lt', s.leaveTypes); put('ot', s.otTypes);
+  (s.coupons || []).forEach(c => put('k_' + c.id, c));
   return f;
 }
 const saveMeta = () => { try { localStorage.setItem(MKEY, JSON.stringify(meta)); } catch (e) { /* 저장 공간 부족 */ } };
@@ -744,6 +746,15 @@ function applyKey(k, v) {
       if (i >= 0) S.memos[i] = m; else S.memos.push(m);
     }
   }
+  else if (h === 'k') {
+    S.coupons = S.coupons || [];
+    const id = k.slice(2), i = S.coupons.findIndex(c => c.id === id);
+    if (gone) { if (i >= 0) S.coupons.splice(i, 1); delete cpImg[id]; idbDo('readwrite', st => st.delete(id)).catch(() => {}); }
+    else if (isObj(v) && v.id === id && isStr(v.name)) {
+      const c = { id, name: v.name, shop: String(v.shop || ''), exp: isDate(v.exp) ? v.exp : '', code: String(v.code || ''), memo: String(v.memo || ''), img: +v.img || 0, used: +v.used || 0, at: +v.at || 0 };
+      if (i >= 0) S.coupons[i] = c; else S.coupons.push(c);
+    }
+  }
   else if (h === 'q' && /^\d{4}-\d\d$/.test(k.slice(2))) { if (gone) delete S.monthMemo[k.slice(2)]; else if (isStr(v)) S.monthMemo[k.slice(2)] = v; }
 }
 function syBadge() {
@@ -757,7 +768,7 @@ function syncConnect(c) {
   // 손대지 않은 기본값은 시각 0 으로 두어, 상대가 이미 적어 둔 내용을 덮어쓰지 않게 한다
   const f = flatOf(S), def = flatOf(defaults()); meta = {};
   for (const k in f) meta[k] = { j: f[k], u: def[k] === f[k] ? 0 : 1, s: -1 };
-  saveMeta(); syncStart();
+  saveMeta(); qSet('.imgup', (S.coupons || []).filter(x => x.img).map(x => x.id)); qSet('.imgdel', []); syncStart();
 }
 function syncDisconnect() { syncStop(); SY = null; meta = {}; localStorage.removeItem(SKEY); localStorage.removeItem(MKEY); }
 function syncStop() { clearTimeout(pushT); clearTimeout(retryT); if (es) { es.close(); es = null; } mirror = null; gotSnap = false; syState = 'wait'; }
@@ -776,7 +787,7 @@ function syncStart() {
     if (es !== src) return; let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
     if (!d || typeof d.path !== 'string') return;
     if (patch) { if (isObj(d.data)) Object.keys(d.data).forEach(k => setPath(d.path + '/' + k, d.data[k])); } else setPath(d.path, d.data);
-    gotSnap = true; pull(); setSy('on'); schedulePush();
+    gotSnap = true; pull(); setSy('on'); schedulePush(); flushImgs();
   };
   src.addEventListener('put', e => on(e, false));
   src.addEventListener('patch', e => on(e, true));
@@ -882,6 +893,143 @@ const SYNC_ACT = {
   'sync-off': () => { if (!confirm('함께 보기 연결을 끊을까요? 이 폰에 있는 내용은 그대로 남습니다.')) return false; syncDisconnect(); closeModal(); },
 };
 
+/* ===== 쿠폰함 =====
+   쿠폰 정보(이름·사용처·유효기간·번호·메모)는 달력과 같은 방식으로 두 폰에 공유된다.
+   쿠폰 사진은 크기가 커서 폰 안의 IndexedDB 에 두고, 공유 중이면 /books/<방 번호>img/<쿠폰 id> 에 따로 올려 필요할 때만 받는다. */
+let idbP = null;
+const idb = () => idbP || (idbP = new Promise((res, rej) => { const r = indexedDB.open('taerin-life', 1); r.onupgradeneeded = () => r.result.createObjectStore('img'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+const idbDo = (mode, fn) => idb().then(db => new Promise((res, rej) => { const q = fn(db.transaction('img', mode).objectStore('img')); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }));
+const okImg = d => typeof d === 'string' && d.length < 3e6 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(d);
+const imgUrl = id => SY.url + '/books/' + SY.room + 'img/' + id + '.json';
+const qGet = k => { try { return JSON.parse(localStorage.getItem(KEY + k)) || []; } catch (e) { return []; } };
+const qSet = (k, a) => localStorage.setItem(KEY + k, JSON.stringify([...new Set(a)]));
+const cpImg = {}; // 쿠폰 id -> { v: 사진 판 번호, d: 사진, t: 마지막으로 찾아본 때 }
+let draftImg, flushing = false;
+// 사진이 준비돼 있으면 돌려주고, 없으면 폰 저장소 → 공유 저장소 순으로 찾아 와서 화면에 끼워 넣는다
+function cpSrc(c) {
+  const e = cpImg[c.id];
+  if (e && e.v === c.img && e.d) return e.d;
+  if (c.img && (!e || e.v !== c.img || Date.now() - e.t > 30000)) loadImg(c);
+  return '';
+}
+async function loadImg(c) {
+  const v = c.img, id = c.id; cpImg[id] = { v, d: '', t: Date.now() };
+  let o = null;
+  try { o = await idbDo('readonly', s => s.get(id)); } catch (e) { /* 폰 저장소를 못 쓰는 환경 */ }
+  if (!(o && o.v === v) && SY) {
+    try { const r = await fetch(imgUrl(id)); o = r.ok ? await r.json() : null; if (o && o.v === v && okImg(o.d)) idbDo('readwrite', s => s.put({ v: o.v, d: o.d }, id)).catch(() => {}); } catch (e) { o = null; }
+  }
+  if (!(o && o.v === v && okImg(o.d))) return;
+  cpImg[id] = { v, d: o.d, t: Date.now() };
+  document.querySelectorAll(`img[data-cp="${id}"]`).forEach(el => { el.src = o.d; el.hidden = false; });
+}
+// 올리거나 지워야 할 사진을 공유 저장소에 반영한다 (인터넷이 없으면 다음에 다시 시도)
+async function flushImgs() {
+  if (!SY || flushing || (!qGet('.imgup').length && !qGet('.imgdel').length)) return;
+  flushing = true; const sy = SY;
+  try {
+    for (const id of qGet('.imgdel')) { const r = await fetch(imgUrl(id), { method: 'DELETE' }); if (!r.ok) throw 0; qSet('.imgdel', qGet('.imgdel').filter(x => x !== id)); }
+    for (const id of qGet('.imgup')) {
+      const c = (S.coupons || []).find(x => x.id === id), o = c && c.img ? await idbDo('readonly', s => s.get(id)) : null;
+      if (o && SY === sy) { const r = await fetch(imgUrl(id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) }); if (!r.ok) throw 0; }
+      qSet('.imgup', qGet('.imgup').filter(x => x !== id));
+    }
+  } catch (e) { /* 다음 저장이나 연결 때 다시 */ }
+  flushing = false;
+}
+function pickImage(cb) {
+  const f = $('#file'); f.accept = 'image/*'; f.value = '';
+  f.onchange = () => {
+    const file = f.files[0]; if (!file) return;
+    const u = URL.createObjectURL(file), im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 1100 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(u); cb(c.toDataURL('image/jpeg', .8));
+    };
+    im.onerror = () => { URL.revokeObjectURL(u); toast('사진을 읽지 못했습니다'); };
+    im.src = u;
+  };
+  f.click();
+}
+const cpLeft = c => c.exp ? dayDiff(new Date(), parse(c.exp)) : null;
+function cpDday(c) {
+  const n = cpLeft(c);
+  if (n === null) return '<span class="sub">기한 없음</span>';
+  const txt = `${c.exp.slice(2).replace(/-/g, '.')}까지`;
+  return n < 0 ? `<span class="dd over">기한 지남</span> <span class="sub">${txt}</span>` : `<span class="dd ${n <= 7 ? 'soon' : ''}">${n === 0 ? '오늘까지' : 'D-' + n}</span> <span class="sub">${txt}</span>`;
+}
+const cpPic = (c, cls) => { const src = cpSrc(c); return c.img ? `<img class="${cls}" data-cp="${c.id}" alt="" ${src ? `src="${src}"` : 'hidden'}>` : ''; };
+function viewCoupon() {
+  const all = S.coupons || [], live = all.filter(c => !c.used), gone = all.filter(c => c.used), trash = ui.cpTab === 'trash';
+  const list = trash ? gone.sort((a, b) => b.used - a.used) : live.sort((a, b) => (a.exp || '9999').localeCompare(b.exp || '9999') || a.name.localeCompare(b.name));
+  const used = t => { const d = new Date(t); return `${d.getMonth() + 1}.${d.getDate()} 사용`; };
+  return `${backBar('쿠폰함')}
+  <div class="card"><div class="subtabs" style="margin:0 0 10px">${[['live', `사용 가능 ${live.length}`], ['trash', `휴지통 ${gone.length}`]].map(([k, n]) => `<button class="${(trash ? 'trash' : 'live') === k ? 'on' : ''}" data-act="cp-tab" data-id="${k}">${n}</button>`).join('')}</div>
+    ${trash ? (gone.length ? '<button class="danger" style="width:100%;margin-bottom:10px" data-act="cp-empty">휴지통 비우기</button>' : '') : '<button class="pri" style="width:100%;margin-bottom:10px" data-act="cp-new">+ 쿠폰 추가</button>'}
+    <div class="cps">${list.map(c => `<div class="cp ${trash ? 'used' : ''}">
+      <div class="cpt" data-act="cp-open" data-id="${c.id}">${cpPic(c, '') || '🎟️'}</div>
+      <div class="cpb" data-act="cp-open" data-id="${c.id}"><b>${esc(c.name)}</b>${c.shop ? `<div class="sub">${esc(c.shop)}</div>` : ''}<div>${trash ? `<span class="sub">${used(c.used)}</span>` : cpDday(c)}</div></div>
+      ${trash ? `<button class="fit" data-act="cp-back" data-id="${c.id}">되돌리기</button>` : `<button class="fit pri" data-act="cp-use" data-id="${c.id}">사용하기</button>`}</div>`).join('') || `<div class="sub" style="padding:14px 0;text-align:center">${trash ? '휴지통이 비어 있습니다' : '쿠폰이 없습니다. 기프티콘 사진을 넣어 두세요.'}</div>`}</div></div>`;
+}
+function couponModal() {
+  const c = draft, isNew = !(S.coupons || []).some(x => x.id === c.id), src = draftImg === undefined ? (c.img ? cpSrc(c) : '') : draftImg, has = draftImg === undefined ? !!c.img : !!draftImg;
+  modal(`<h2>${isNew ? '쿠폰 추가' : '쿠폰 수정'}</h2>
+    <div class="cpimg">${has ? `<img ${draftImg === undefined ? `data-cp="${c.id}"` : ''} alt="쿠폰 사진" ${src ? `src="${src}"` : 'hidden'}>` : '<div class="sub">사진 없음</div>'}</div>
+    <div class="row"><button data-act="cp-pick">📷 사진 ${has ? '바꾸기' : '넣기'}</button>${has ? '<button class="fit" data-act="cp-unpick">사진 빼기</button>' : ''}</div>
+    <label>이름</label><input id="cpName" value="${esc(c.name)}" placeholder="예: 아메리카노 Tall">
+    <div class="row"><div><label>사용처</label><input id="cpShop" value="${esc(c.shop)}" placeholder="예: 스타벅스"></div><div><label>유효기간</label><input type="date" id="cpExp" value="${esc(c.exp)}"></div></div>
+    <label>쿠폰 번호 (선택)</label><input id="cpCode" value="${esc(c.code)}" autocapitalize="off" autocomplete="off">
+    <label>메모 (선택)</label><input id="cpMemo" value="${esc(c.memo)}">
+    <div class="row" style="margin-top:16px">${!isNew ? '<button class="danger fit" data-act="cp-del">삭제</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="cp-save">저장</button></div>`);
+}
+function syncCp() { Object.assign(draft, { name: $('#cpName').value.trim(), shop: $('#cpShop').value.trim(), exp: $('#cpExp').value, code: $('#cpCode').value.trim(), memo: $('#cpMemo').value.trim() }); }
+function cpRemove(ids) {
+  S.coupons = S.coupons.filter(c => !ids.includes(c.id));
+  for (const id of ids) { delete cpImg[id]; idbDo('readwrite', s => s.delete(id)).catch(() => {}); }
+  qSet('.imgup', qGet('.imgup').filter(x => !ids.includes(x))); if (SY) qSet('.imgdel', [...qGet('.imgdel'), ...ids]);
+  save();
+}
+const cpById = id => (S.coupons || []).find(c => c.id === id);
+const COUPON_ACT = {
+  'cp-tab': id => { ui.cpTab = id; },
+  'cp-new': () => { draftImg = undefined; return openDraft('coupon', { id: uid() + uid(), name: '', shop: '', exp: '', code: '', memo: '', img: 0, used: 0, at: Date.now() }, couponModal); },
+  'cp-edit': id => { draftImg = undefined; return openDraft('coupon', { ...cpById(id) }, couponModal); },
+  'cp-pick': () => { syncCp(); pickImage(d => { if (draftKind !== 'coupon') return; draftImg = d; couponModal(); }); return false; },
+  'cp-unpick': () => { syncCp(); draftImg = ''; couponModal(); return false; },
+  'cp-save': () => {
+    syncCp();
+    const c = draft, img = draftImg;
+    if (!c.name) { if (c.shop) c.name = c.shop; else { toast('이름을 입력하세요'); return false; } }
+    if (img !== undefined) {
+      c.img = img ? Date.now() : 0;
+      if (img) { cpImg[c.id] = { v: c.img, d: img, t: Date.now() }; idbDo('readwrite', s => s.put({ v: c.img, d: img }, c.id)).then(() => { qSet('.imgup', [...qGet('.imgup'), c.id]); flushImgs(); }, () => toast('사진을 이 폰에 저장하지 못했습니다')); }
+      else { idbDo('readwrite', s => s.delete(c.id)).catch(() => {}); if (SY) qSet('.imgdel', [...qGet('.imgdel'), c.id]); }
+    }
+    S.coupons = S.coupons || [];
+    const i = S.coupons.findIndex(x => x.id === c.id);
+    if (i >= 0) S.coupons[i] = c; else S.coupons.push(c);
+    save(); closeModal();
+  },
+  'cp-del': () => { if (!confirm(`'${draft.name}' 쿠폰을 완전히 삭제할까요? 되돌릴 수 없습니다.`)) return false; cpRemove([draft.id]); closeModal(); },
+  'cp-open': id => {
+    const c = cpById(id); if (!c) return false;
+    modal(`<h2>${esc(c.name)}</h2><div class="sub">${esc(c.shop || '')}${c.shop ? ' · ' : ''}${c.used ? '사용한 쿠폰' : cpDday(c)}</div>
+      ${c.img ? `<div class="cpimg big">${cpPic(c, '')}</div>` : ''}
+      ${c.code ? `<div class="cpcode">${esc(c.code)}</div>` : ''}${c.memo ? `<div style="margin-top:8px">${esc(c.memo)}</div>` : ''}
+      <div class="row" style="margin-top:16px"><button data-act="close">닫기</button><button data-act="cp-edit" data-id="${c.id}">수정</button>${c.used ? `<button class="pri" data-act="cp-back" data-id="${c.id}">되돌리기</button>` : `<button class="pri" data-act="cp-use" data-id="${c.id}">사용하기</button>`}</div>`);
+    return false;
+  },
+  'cp-use': id => { const c = cpById(id); if (!c) return false; c.used = Date.now(); save(); if ($('#dlg').open) closeModal(); toast('사용 처리해 휴지통으로 옮겼습니다'); },
+  'cp-back': id => { const c = cpById(id); if (!c) return false; c.used = 0; save(); if ($('#dlg').open) closeModal(); toast('사용 가능으로 되돌렸습니다'); },
+  'cp-empty': () => {
+    const ids = (S.coupons || []).filter(c => c.used).map(c => c.id);
+    if (!ids.length || !confirm(`휴지통의 쿠폰 ${ids.length}장을 완전히 삭제할까요? 되돌릴 수 없습니다.`)) return false;
+    cpRemove(ids);
+  },
+};
+
 /* ===== 동작 ===== */
 function dayData() { const o = D(edId()); return o[ui.sel] = o[ui.sel] || {}; }
 function cleanDay() { const o = D(edId()), d = o[ui.sel]; if (d && !d.leave && !d.sticker && !(d.extra && d.extra.length) && !Object.values(d.ot || {}).some(Boolean)) delete o[ui.sel]; }
@@ -929,7 +1077,14 @@ const ACT = {
   'rep-tab': id => { ui.repTab = id; },
   'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; ui.split = false; closeModal(); },
   'menu-open': () => {
-    modal(`<h2>메뉴</h2>
+    const nCp = (S.coupons || []).filter(c => !c.used).length;
+    modal(`<h2>태린라이프</h2>
+      <h3>기능</h3>
+      <div class="list mods">
+        <div data-act="tab" data-id="cal"><span class="fit">🗓️</span><span class="grow"><b>근무 캘린더</b></span></div>
+        <div data-act="tab" data-id="coupon"><span class="fit">🎟️</span><span class="grow"><b>쿠폰함</b><div class="sub">기프티콘·쿠폰 보관</div></span><span class="sub fit">${nCp ? nCp + '장' : ''}</span></div>
+      </div>
+      <h3>캘린더</h3>
       <button style="width:100%" data-act="cal-edit" data-id="tw">패턴 · 미루기 편집</button>
       <button style="width:100%;margin-top:8px" data-act="sync-open">👥 함께 보기 연결 ${SY ? '(연결됨)' : ''}</button>
       <button class="${ui.edit ? 'on' : ''}" style="width:100%;margin-top:8px" data-act="edit-mode">✏️ 하루씩 빠른 입력 ${ui.edit ? '끄기' : '켜기'}</button>
@@ -1054,7 +1209,7 @@ const ACT = {
     });
     return false;
   },
-  backup: () => { download(`근무캘린더-백업-${ymd(new Date())}.json`, JSON.stringify(S), 'application/json'); return false; },
+  backup: () => { download(`태린라이프-백업-${ymd(new Date())}.json`, JSON.stringify(S), 'application/json'); return false; },
   restore: () => {
     pickFile('.json,application/json', text => {
       try {
@@ -1068,6 +1223,7 @@ const ACT = {
   },
   reset: () => { if (!confirm('모든 근무표와 메모가 삭제됩니다.' + (SY ? ' 함께 보는 상대 폰에서도 지워집니다.' : '') + ' 초기화할까요?')) return false; const who = S.settings.mine; S = defaults(); S.settings.mine = who; save(); },
   ...SYNC_ACT,
+  ...COUPON_ACT,
 };
 const CH = {
   ed: el => { ui.ed = el.value; if (ui.who !== 'all') { ui.who = el.value; S.settings.view = el.value; store(); } },
@@ -1153,8 +1309,10 @@ function boot() {
   checkJoinLink();
   if (SY) { track(); syncStart(); }
   if (!S.settings.mine && !$('#dlg').open) askMine();
+  // 지워진 쿠폰의 사진이 폰에 남아 있으면 정리한다
+  idbDo('readonly', st => st.getAllKeys()).then(ks => { const ids = new Set((S.coupons || []).map(c => c.id)); for (const k of ks) if (!ids.has(k)) idbDo('readwrite', st => st.delete(k)).catch(() => {}); }).catch(() => {});
   alarmTick(); setInterval(alarmTick, 20000);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-window.__app = { get S() { return S; }, ui, shiftOf, holidaysOf, lunar, typeMinutes, dayInfo, stats, periodDates, memosOn, alarmMatches, dueAlarms, buildICS, flatOf, parseCode, sync: () => ({ SY, meta, syState }), parseICS, captureMonth, monthDates, newMemo, render, save, defaults, ACT };
+window.__app = { get S() { return S; }, ui, shiftOf, holidaysOf, lunar, typeMinutes, dayInfo, stats, periodDates, memosOn, alarmMatches, dueAlarms, buildICS, flatOf, parseCode, cpImg, setDraftImg: d => { draftImg = d; }, sync: () => ({ SY, meta, syState }), parseICS, captureMonth, monthDates, newMemo, render, save, defaults, ACT };
 boot();

@@ -1,6 +1,6 @@
 {
-  "name": "교대근무 캘린더",
-  "short_name": "근무캘린더",
+  "name": "태린라이프",
+  "short_name": "태린라이프",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
