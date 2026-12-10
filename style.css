@@ -341,3 +341,15 @@ button.mcam{position:static;width:100%;height:auto;border-radius:10px;padding:12
 #mtrack>.mg{flex:0 0 100%;min-width:0}
 .me{position:relative}
 .mstar{position:absolute;left:6px;top:6px;padding:2px 7px;border-radius:10px;background:rgba(0,0,0,.6);color:#fff;font-size:calc(10.5px*var(--ts))}
+
+/* ===== 디데이 ===== */
+.dds{display:flex;gap:6px;overflow-x:auto;white-space:nowrap;padding:8px 12px 0;scrollbar-width:none;cursor:pointer}
+.dds::-webkit-scrollbar{display:none}
+.dds span{flex:0 0 auto;font-size:calc(12px*var(--ts));padding:3px 10px;border-radius:12px;background:#fde8ef;color:#a61e4d}
+.dds span.soon{background:#e7f0fd;color:#1c5fb8}
+.dds b{font-weight:600}
+.ddr{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.ddr:last-child{border-bottom:0}
+.ddr .grow{flex:1;min-width:0}
+.ddn{font-size:calc(16px*var(--ts));white-space:nowrap}
+.ddn.soon{color:var(--pri)}

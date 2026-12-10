@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-23'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-24'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -63,6 +63,7 @@ function defaults() {
     otTypes: [{ id: 'ot1', name: '오버타임 1', rate: 1.5 }, { id: 'ot2', name: '오버타임 2', rate: 2 }],
     items: [],       // 장보기·할 일: { id,list(shop|todo),who,text,done(끝낸 때, 아니면 0),at }
     meals: [],       // 함께 먹은 것: { id,date,text(한 줄 메모),img(사진 판 번호, 없으면 0),at }
+    ddays: [],       // 디데이: { id,name,date,kind(up 며칠째|year 매년|lyear 매년 음력|once 한 번),at }
     notes: [],       // 공용 메모장: { id,who,title,body,pin,at,upd }
     coupons: [],     // { id,name,shop,exp,code,memo,img(사진 판 번호, 없으면 0),used(사용한 때, 아니면 0),at }
     settings: {
@@ -266,7 +267,7 @@ function badge(id, quiet) {
   if (!t) return quiet ? '' : '<span class="badge none">-</span>';
   return t.plain ? `<span class="badge plain" style="color:${esc(t.color)}">${esc(t.short)}</span>` : `<span class="badge" style="background:${esc(t.color)};color:${textOn(t.color)}">${esc(t.short)}</span>`;
 }
-const SUBS = ['memos', 'coupon', 'list', 'note'], VIEWS = { cal: 1, now: 1, alarm: 1, menu: 1, set: 1, memos: 1, coupon: 1, list: 1, note: 1 }, seen = { tab: '', key: '', ready: false };
+const SUBS = ['memos', 'coupon', 'list', 'note', 'dday'], VIEWS = { cal: 1, now: 1, alarm: 1, menu: 1, set: 1, memos: 1, coupon: 1, list: 1, note: 1, dday: 1 }, seen = { tab: '', key: '', ready: false };
 // 줄이 접히며 사라진 뒤에 실제로 지운다
 function fxOut(el, done) {
   if (!el || matchMedia('(prefers-reduced-motion:reduce)').matches) { done(); render(); return; }
@@ -282,7 +283,7 @@ function render() {
   const app = $('#app'), key = [ui.who, ui.liTab, ui.cpTab, ui.ntTab, ui.mlTab, ui.mlScope].join('|'), sub = t => SUBS.includes(t);
   const fx = ui.tab !== seen.tab ? (sub(ui.tab) && !sub(seen.tab) ? 'fx-r' : sub(seen.tab) && ui.tab === 'cal' ? 'fx-l' : 'fx-up') : key !== seen.key && ui.tab !== 'cal' ? 'fx-fade' : '';
   seen.tab = ui.tab; seen.key = key;
-  app.innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, menu: viewMenu, set: viewSet, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote })[ui.tab]();
+  app.innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, menu: viewMenu, set: viewSet, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote, dday: viewDday })[ui.tab]();
   app.classList.remove('fx-r', 'fx-l', 'fx-up', 'fx-fade');
   if (fx && seen.ready) { void app.offsetWidth; app.classList.add(fx); }
   seen.ready = true; ui.fx = null;
@@ -400,7 +401,7 @@ function viewNow() {
   const s0 = addDays(d, -((d.getDay() - ws + 7) % 7)), tds = ymd(new Date());
   const strip = Array.from({ length: 7 }, (_, i) => addDays(s0, i)).map(x => `<div class="${ymd(x) === ds ? 'sel' : ''}" data-act="pick" data-id="${ymd(x)}"><div style="${x.getDay() === 0 || holidayName(x) ? 'color:var(--red)' : x.getDay() === 6 ? 'color:var(--blue)' : ''};${ymd(x) === tds ? 'font-weight:800' : ''}">${x.getDate()}</div>${badge(shiftOf(cal, ymd(x)))}</div>`).join('');
   const next = [1, 2, 3].map(i => addDays(d, i)).map(x => `${x.getMonth() + 1}/${x.getDate()} ${badge(shiftOf(cal, ymd(x)))}`).join(' &nbsp; ');
-  return `<div class="card"><div class="strip">${strip}</div></div>
+  return `${ddStrip()}<div class="card"><div class="strip">${strip}</div></div>
   <div class="card center"><div class="row"><button class="ghost fit" data-act="day" data-id="-1" aria-label="이전 날">‹</button>
     <div>${badge(shiftOf(cal, ds))}<div class="big">${pad(d.getMonth() + 1)}.${pad(d.getDate())} (${DOW[d.getDay()]})</div><div class="sub">${esc(cal.name)}${t ? ' · ' + esc(t.name) : ''}${holidayName(d) ? ' · ' + esc(holidayName(d)) : ''}${(D(cal.id)[ds] || {}).sticker ? ' ' + esc(D(cal.id)[ds].sticker) : ''}</div></div>
     <button class="ghost fit" data-act="day" data-id="1" aria-label="다음 날">›</button></div>
@@ -699,6 +700,7 @@ function flatOf(s) {
   (s.coupons || []).forEach(c => put('k_' + c.id, c));
   (s.items || []).forEach(x => put('i_' + x.id, x));
   (s.notes || []).forEach(x => put('n_' + x.id, x));
+  (s.ddays || []).forEach(x => put('e_' + x.id, x));
   (s.meals || []).forEach(x => put('f_' + x.id, x));
   return f;
 }
@@ -753,6 +755,15 @@ function applyKey(k, v) {
         : { id, date: v.date, meal: isStr(v.meal) ? v.meal : 'd', name: v.name.slice(0, 100), img: +v.img || 0, at: +v.at || 0 };
       if (!isStr(v.text)) mealDirty = true;
       if (i >= 0) S.meals[i] = x; else S.meals.push(x);
+    }
+  }
+  else if (h === 'e') {
+    S.ddays = S.ddays || [];
+    const id = k.slice(2), i = S.ddays.findIndex(x => x.id === id);
+    if (gone) { if (i >= 0) S.ddays.splice(i, 1); }
+    else if (isObj(v) && v.id === id && isStr(v.name) && isDate(v.date)) {
+      const x = { id, name: v.name.slice(0, 40), date: v.date, kind: DKIND.some(t => t[0] === v.kind) ? v.kind : 'once', at: +v.at || 0 };
+      if (i >= 0) S.ddays[i] = x; else S.ddays.push(x);
     }
   }
   else if (h === 'n') {
@@ -1223,6 +1234,66 @@ function viewNote() {
     <div class="nts">${list.map(x => `<div class="nt" data-act="note-edit" data-id="${x.id}"><b>${x.pin ? '📌 ' : ''}${esc(x.title || x.body.split('\n')[0] || '제목 없음')}</b>
       <div class="ntp">${esc(x.body.slice(0, 120))}</div><div class="sub"><span class="tag">${x.who === 'all' ? '함께' : WHO[x.who]}</span> ${day(x.upd || x.at)}</div></div>`).join('') || `<div class="sub" style="padding:14px 0;text-align:center">${q ? '찾는 메모가 없습니다' : '메모가 없습니다. 둘 다 가끔 찾는 것들을 적어 두세요.'}</div>`}</div></div>`}`;
 }
+/* ===== 디데이: 며칠째 · 며칠 남음 ===== */
+const DKIND = [['up', '며칠째 (결혼, 사귄 날)'], ['year', '매년 (생일, 기념일)'], ['lyear', '매년 음력 (음력 생일)'], ['once', '한 번 (여행, 시험)']];
+const ddGap = ds => Math.round((parse(ds) - parse(ymd(new Date()))) / 864e5);
+const ddNextMemo = new Map();
+// 매년 돌아오는 날의 다음 날짜 (오늘 포함)
+function ddNext(x) {
+  const tds = ymd(new Date()), key = x.kind + x.date + tds; if (ddNextMemo.has(key)) return ddNextMemo.get(key);
+  const o = parse(x.date), t = parse(tds); let r = null;
+  if (x.kind === 'lyear') { const l = lunarOf(x.date); for (let i = 0; i < 800 && !r; i++) { const ds = ymd(addDays(t, i)), c = lunarOf(ds); if (!c.leap && c.m === l.m && c.d === l.d) r = ds; } }
+  else { let d = new Date(t.getFullYear(), o.getMonth(), o.getDate()); if (d < t) d = new Date(t.getFullYear() + 1, o.getMonth(), o.getDate()); r = ymd(d); }
+  ddNextMemo.set(key, r); return r;
+}
+const dLabel = n => n === 0 ? 'D-DAY' : n > 0 ? 'D-' + n : 'D+' + (-n);
+// { big: 크게 보일 글자, sub: 설명, soon: 남은 날을 세는 종류인지 }
+function ddInfo(x) {
+  const o = parse(x.date), dot = `${o.getFullYear()}.${o.getMonth() + 1}.${o.getDate()}`;
+  if (x.kind === 'up') {
+    const g = ddGap(x.date); if (g > 0) return { big: dLabel(g), sub: dot, soon: true };
+    const nx = ddNext({ kind: 'year', date: x.date }), yrs = parse(nx).getFullYear() - o.getFullYear(), ng = ddGap(nx);
+    return { big: (1 - g).toLocaleString() + '일', sub: `${dot}부터${yrs > 0 ? ` · ${yrs}주년${ng ? '까지 ' + dLabel(ng) : ' 오늘'}` : ''}`, soon: false };
+  }
+  if (x.kind === 'once') return { big: dLabel(ddGap(x.date)), sub: dot, soon: true };
+  const nx = ddNext(x), l = x.kind === 'lyear' ? lunarOf(x.date) : null;
+  return { big: nx ? dLabel(ddGap(nx)) : '-', sub: l ? `매년 음력 ${l.m}월 ${l.d}일${nx ? ` · 올해는 ${parse(nx).getMonth() + 1}월 ${parse(nx).getDate()}일` : ''}` : `매년 ${o.getMonth() + 1}월 ${o.getDate()}일`, soon: true };
+}
+const ddAll = () => (S.ddays || []).slice().sort((a, b) => a.at - b.at);
+// 오늘 탭 맨 위의 한 줄 띠
+function ddStrip() {
+  const list = ddAll(); if (!list.length) return '';
+  return `<div class="dds" data-act="tab" data-id="dday">${list.map(x => { const i = ddInfo(x); return `<span class="${i.soon ? 'soon' : ''}">${esc(x.name)} <b>${i.big}</b></span>`; }).join('')}</div>`;
+}
+function viewDday() {
+  const list = ddAll();
+  return `${backBar('디데이')}
+  <div class="card"><div class="row" style="align-items:center"><span class="sub grow" style="flex:1">오늘 탭 맨 위에 한 줄로 보입니다</span><button class="fit pri" data-act="dd-new">+ 추가</button></div>
+    <div class="lis" style="margin-top:6px">${list.map(x => { const i = ddInfo(x); return `<div class="ddr ${ui.fx === x.id ? 'fx-new' : ''}" data-act="dd-edit" data-id="${x.id}"><div class="grow"><b>${esc(x.name)}</b><div class="sub">${i.sub}</div></div><b class="ddn ${i.soon ? 'soon' : ''}">${i.big}</b></div>`; }).join('') || '<div class="sub" style="padding:14px 0;text-align:center">아직 없습니다. 결혼한 날, 생일을 넣어 보세요.</div>'}</div></div>`;
+}
+function ddModal() {
+  const x = draft, isNew = !(S.ddays || []).some(n => n.id === x.id);
+  modal(`<h2>${isNew ? '디데이 추가' : '디데이'}</h2>
+    <input id="ddName" maxlength="40" value="${esc(x.name)}" placeholder="이름 (예: 결혼, 예린 생일)">
+    <label>세는 방식</label><select id="ddKind" data-ch="dd-kind">${DKIND.map(([k, n]) => `<option value="${k}" ${k === x.kind ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <label>날짜</label><input type="date" id="ddDate" value="${esc(x.date)}">
+    <div class="sub" style="margin-top:6px">${x.kind === 'up' ? '이 날을 1일로 셉니다.' : x.kind === 'year' ? '연도는 아무 해나 괜찮습니다. 월·일만 봅니다.' : x.kind === 'lyear' ? '양력 날짜로 고르면 그날의 음력 날짜로 매년 셉니다. (태어난 날을 양력으로 넣으면 됩니다)' : '그날까지 D-며칠, 지나면 D+며칠로 보입니다.'}</div>
+    <div class="row" style="margin-top:16px">${!isNew ? '<button class="danger fit" data-act="dd-del">삭제</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="dd-save">저장</button></div>`);
+}
+function syncDd() { Object.assign(draft, { name: $('#ddName').value.trim(), kind: $('#ddKind').value, date: $('#ddDate').value || draft.date }); }
+const DDAY_ACT = {
+  'dd-new': () => openDraft('dday', { id: uid() + uid(), name: '', date: ymd(new Date()), kind: 'up', at: Date.now() }, ddModal),
+  'dd-edit': id => { const x = (S.ddays || []).find(n => n.id === id); return x ? openDraft('dday', { ...x }, ddModal) : false; },
+  'dd-save': () => {
+    syncDd(); const x = draft;
+    if (!x.name) { toast('이름을 입력하세요'); return false; }
+    S.ddays = S.ddays || [];
+    const i = S.ddays.findIndex(n => n.id === x.id);
+    if (i >= 0) S.ddays[i] = x; else { S.ddays.push(x); ui.fx = x.id; }
+    save(); closeModal();
+  },
+  'dd-del': () => { if (!confirm('이 디데이를 삭제할까요?')) return false; S.ddays = (S.ddays || []).filter(n => n.id !== draft.id); save(); closeModal(); },
+};
 function noteModal() {
   const x = draft, isNew = !(S.notes || []).some(n => n.id === x.id);
   modal(`<h2>${isNew ? '새 메모' : '메모'}</h2>
@@ -1390,6 +1461,7 @@ const ACT = {
         <div data-act="tab" data-id="coupon"><span class="fit">🎟️</span><span class="grow"><b>쿠폰함</b><div class="sub">${nSoon ? `<span style="color:var(--red)">3일 안 만료 ${nSoon}장</span>` : '기프티콘·쿠폰 보관'}</div></span><span class="sub fit">${nCp ? nCp + '장' : ''}</span></div>
         <div data-act="tab" data-id="list"><span class="fit">🛒</span><span class="grow"><b>장보기 · 할 일</b><div class="sub">같이 보는 체크 목록</div></span><span class="sub fit">${nLi ? nLi + '개' : ''}</span></div>
         <div data-act="tab" data-id="note"><span class="fit">📝</span><span class="grow"><b>메모장</b><div class="sub">둘이 같이 보는 메모</div></span><span class="sub fit">${nNt ? nNt + '개' : ''}</span></div>
+        <div data-act="tab" data-id="dday"><span class="fit">💗</span><span class="grow"><b>디데이</b><div class="sub">기념일·생일까지 며칠</div></span><span class="sub fit">${(S.ddays || []).length ? S.ddays.length + '개' : ''}</span></div>
       </div>
       <button style="width:100%;margin-top:12px" data-act="close">닫기</button>`);
     return false;
@@ -1529,6 +1601,7 @@ const ACT = {
   ...COUPON_ACT,
   ...LIST_ACT,
   ...NOTE_ACT,
+  ...DDAY_ACT,
   ...BIN_ACT,
   ...MEAL_ACT,
 };
@@ -1538,6 +1611,7 @@ const CH = {
   q: el => { ui.q = el.value; },
   nq: el => { ui.nq = el.value; },
   'ml-meal': el => { ui.mlMeal = el.value; return false; },
+  'dd-kind': () => { syncDd(); ddModal(); return false; },
   label: el => { ui.label = el.value; },
   ot: el => { const d = dayData(); d.ot = d.ot || {}; const v = Math.max(0, +el.value || 0); if (v) d.ot[el.dataset.id] = v; else delete d.ot[el.dataset.id]; cleanDay(); save(); },
   monthMemo: el => { const k = `${ui.y}-${pad(ui.m + 1)}`; if (el.value.trim()) S.monthMemo[k] = el.value; else delete S.monthMemo[k]; save(); return false; },
