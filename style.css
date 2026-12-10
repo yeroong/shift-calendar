@@ -278,3 +278,9 @@ button:active,.chip:active{transform:scale(.95)}
 .libin{padding:1px 4px;font-size:calc(14px*var(--ts))}
 .lih{margin:7px 0 0;font-size:calc(11px*var(--ts))}
 .lis+.lih{margin-top:7px}
+
+/* ===== 휴지통 ===== */
+.li.bin{padding:5px 0}
+.li.bin .bt{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub);text-decoration:line-through}
+.li.bin .sub{display:block;font-size:calc(10.5px*var(--ts))}
+.li.bin button:not(.ghost){padding:4px 10px;font-size:calc(12px*var(--ts))}

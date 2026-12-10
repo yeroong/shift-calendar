@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-12'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-13'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -277,7 +277,7 @@ function render() {
   r.dataset.theme = st.theme === 'auto' ? '' : st.theme; r.dataset.shape = st.shape; r.style.setProperty('--fs', 1 + (st.fontScale - 1) * 0.15); r.style.setProperty('--ts', TS[st.textSize] || TS[2]);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id === ui.tab || (b.dataset.id === 'cal' && ['memos', 'coupon', 'list', 'note'].includes(ui.tab))));
   if (!VIEWS[ui.tab]) ui.tab = 'cal';
-  const app = $('#app'), key = [ui.who, ui.liTab, ui.cpTab].join('|'), sub = t => SUBS.includes(t);
+  const app = $('#app'), key = [ui.who, ui.liTab, ui.cpTab, ui.ntTab].join('|'), sub = t => SUBS.includes(t);
   const fx = ui.tab !== seen.tab ? (sub(ui.tab) && !sub(seen.tab) ? 'fx-r' : sub(seen.tab) && ui.tab === 'cal' ? 'fx-l' : 'fx-up') : key !== seen.key && ui.tab !== 'cal' ? 'fx-fade' : '';
   seen.tab = ui.tab; seen.key = key;
   app.innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, set: viewSet, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote })[ui.tab]();
@@ -743,7 +743,7 @@ function applyKey(k, v) {
     const id = k.slice(2), i = S.notes.findIndex(x => x.id === id);
     if (gone) { if (i >= 0) S.notes.splice(i, 1); }
     else if (isObj(v) && v.id === id && isStr(v.title) && isStr(v.body)) {
-      const x = { id, who: WHO[v.who] ? v.who : 'all', title: v.title.slice(0, 100), body: v.body.slice(0, 20000), pin: !!v.pin, at: +v.at || 0, upd: +v.upd || 0 };
+      const x = { id, who: WHO[v.who] ? v.who : 'all', title: v.title.slice(0, 100), body: v.body.slice(0, 20000), pin: !!v.pin, at: +v.at || 0, upd: +v.upd || 0, del: +v.del || 0 };
       if (i >= 0) S.notes[i] = x; else S.notes.push(x);
     }
   }
@@ -752,7 +752,7 @@ function applyKey(k, v) {
     const id = k.slice(2), i = S.items.findIndex(x => x.id === id);
     if (gone) { if (i >= 0) S.items.splice(i, 1); }
     else if (isObj(v) && v.id === id && isStr(v.text)) {
-      const x = { id, list: v.list === 'todo' ? 'todo' : 'shop', who: WHO[v.who] ? v.who : 'all', text: v.text.slice(0, 200), done: +v.done || 0, at: +v.at || 0 };
+      const x = { id, list: v.list === 'todo' ? 'todo' : 'shop', who: WHO[v.who] ? v.who : 'all', text: v.text.slice(0, 200), done: +v.done || 0, at: +v.at || 0, del: +v.del || 0 };
       if (i >= 0) S.items[i] = x; else S.items.push(x);
     }
   }
@@ -1029,17 +1029,39 @@ function cpRemove(ids) {
   save();
 }
 const cpById = id => (S.coupons || []).find(c => c.id === id);
+/* ===== 휴지통 (장보기·할 일·메모장): 지운 것을 7일 동안 둔다 ===== */
+const BIN_DAYS = 7, DAY_MS = 864e5;
+const binLeft = x => Math.max(1, Math.ceil((x.del + BIN_DAYS * DAY_MS - Date.now()) / DAY_MS));
+const whoOk = x => ui.who === 'all' || x.who === 'all' || x.who === ui.who;
+function purgeBin() {
+  const old = x => x.del && x.del < Date.now() - BIN_DAYS * DAY_MS, n = (S.items || []).length + (S.notes || []).length;
+  S.items = (S.items || []).filter(x => !old(x)); S.notes = (S.notes || []).filter(x => !old(x));
+  if (S.items.length + S.notes.length !== n) { save(); render(); }
+}
+const binRow = (x, kind, title, sub) => `<div class="li bin"><span class="grow"><span class="bt">${esc(title)}</span><span class="sub">${sub} · ${binLeft(x)}일 뒤 삭제</span></span><button class="fit" data-act="bin-back" data-id="${x.id}" data-x="${kind}">되돌리기</button><button class="ghost fit libin" data-act="bin-kill" data-id="${x.id}" data-x="${kind}" aria-label="완전히 삭제" title="완전히 삭제">✕</button></div>`;
+const binFoot = kind => `<div class="sub" style="margin-top:10px">지운 것은 ${BIN_DAYS}일 동안 여기에 있다가 자동으로 삭제됩니다.</div><button class="danger" style="width:100%;margin-top:8px" data-act="bin-empty" data-id="${kind}">휴지통 비우기</button>`;
+const BIN_ACT = {
+  'bin-back': (id, kind) => { const x = (kind === 'note' ? S.notes : S.items).find(i => i.id === id); if (!x) return false; const el = document.querySelector(`[data-act="bin-back"][data-id="${id}"]`); fxOut(el && el.closest('.li'), () => { x.del = 0; save(); toast('되돌렸습니다'); }); return false; },
+  'bin-kill': (id, kind) => { if (!confirm('완전히 삭제할까요? 되돌릴 수 없습니다.')) return false; if (kind === 'note') S.notes = S.notes.filter(i => i.id !== id); else S.items = S.items.filter(i => i.id !== id); save(); },
+  'bin-empty': kind => {
+    if (!confirm('휴지통에 보이는 것을 모두 완전히 삭제할까요? 되돌릴 수 없습니다.')) return false;
+    if (kind === 'note') S.notes = S.notes.filter(x => !(x.del && whoOk(x))); else S.items = S.items.filter(x => !(x.del && whoOk(x)));
+    save();
+  },
+};
 /* ===== 공용 메모장 ===== */
 function viewNote() {
   const q = (ui.nq || '').trim().toLowerCase();
-  const list = (S.notes || []).filter(x => (ui.who === 'all' || x.who === 'all' || x.who === ui.who) && (!q || (x.title + '\n' + x.body).toLowerCase().includes(q)))
+  const trash = ui.ntTab === 'bin', gone = (S.notes || []).filter(x => x.del && whoOk(x)).sort((a, b) => b.del - a.del), nLive = (S.notes || []).filter(x => !x.del && whoOk(x)).length;
+  const list = (S.notes || []).filter(x => !x.del && whoOk(x) && (!q || (x.title + '\n' + x.body).toLowerCase().includes(q)))
     .sort((a, b) => (b.pin - a.pin) || (b.upd - a.upd));
   const day = t => { const d = new Date(t); return `${d.getFullYear() % 100}.${d.getMonth() + 1}.${d.getDate()}`; };
   return `${backBar('메모장')}
   <div class="who">${whoChips(ui.who, 'who')}</div>
-  <div class="card"><div class="row"><input data-ch="nq" value="${esc(ui.nq || '')}" placeholder="메모 검색"><button class="fit pri" data-act="note-new">+ 새 메모</button></div>
+  <div class="card"><div class="subtabs" style="margin:0 0 10px">${[['', `메모 ${nLive || ''}`], ['bin', `🗑️ 휴지통 ${gone.length || ''}`]].map(([k, t]) => `<button class="${(trash ? 'bin' : '') === k ? 'on' : ''}" data-act="note-tab" data-id="${k}">${t}</button>`).join('')}</div>
+    ${trash ? `<div class="lis">${gone.map(x => binRow(x, 'note', x.title || x.body.split('\n')[0] || '제목 없음', x.who === 'all' ? '함께' : WHO[x.who])).join('') || '<div class="sub" style="padding:14px 0;text-align:center">휴지통이 비어 있습니다</div>'}</div>${gone.length ? binFoot('note') : ''}</div>` : `<div class="row"><input data-ch="nq" value="${esc(ui.nq || '')}" placeholder="메모 검색"><button class="fit pri" data-act="note-new">+ 새 메모</button></div>
     <div class="nts">${list.map(x => `<div class="nt" data-act="note-edit" data-id="${x.id}"><b>${x.pin ? '📌 ' : ''}${esc(x.title || x.body.split('\n')[0] || '제목 없음')}</b>
-      <div class="ntp">${esc(x.body.slice(0, 120))}</div><div class="sub"><span class="tag">${x.who === 'all' ? '함께' : WHO[x.who]}</span> ${day(x.upd || x.at)}</div></div>`).join('') || `<div class="sub" style="padding:14px 0;text-align:center">${q ? '찾는 메모가 없습니다' : '메모가 없습니다. 둘 다 가끔 찾는 것들을 적어 두세요.'}</div>`}</div></div>`;
+      <div class="ntp">${esc(x.body.slice(0, 120))}</div><div class="sub"><span class="tag">${x.who === 'all' ? '함께' : WHO[x.who]}</span> ${day(x.upd || x.at)}</div></div>`).join('') || `<div class="sub" style="padding:14px 0;text-align:center">${q ? '찾는 메모가 없습니다' : '메모가 없습니다. 둘 다 가끔 찾는 것들을 적어 두세요.'}</div>`}</div></div>`}`;
 }
 function noteModal() {
   const x = draft, isNew = !(S.notes || []).some(n => n.id === x.id);
@@ -1064,23 +1086,25 @@ const NOTE_ACT = {
     if (i >= 0) S.notes[i] = draft; else S.notes.push(draft);
     save(); closeModal();
   },
-  'note-del': () => { if (!confirm('이 메모를 삭제할까요? 되돌릴 수 없습니다.')) return false; S.notes = S.notes.filter(n => n.id !== draft.id); save(); closeModal(); },
+  'note-tab': id => { ui.ntTab = id; },
+  'note-del': () => { const x = S.notes.find(n => n.id === draft.id); if (x) { x.del = Date.now(); save(); } closeModal(); toast(`휴지통으로 옮겼습니다 (${BIN_DAYS}일 보관)`); },
 };
 /* ===== 장보기 · 할 일 ===== */
-const liShown = () => (S.items || []).filter(x => x.list === (ui.liTab === 'todo' ? 'todo' : 'shop') && (ui.who === 'all' || x.who === 'all' || x.who === ui.who));
+const liShown = () => (S.items || []).filter(x => !x.del && x.list === (ui.liTab === 'todo' ? 'todo' : 'shop') && (ui.who === 'all' || x.who === 'all' || x.who === ui.who));
 function viewList() {
-  const todo = ui.liTab === 'todo', n = k => (S.items || []).filter(x => x.list === k && !x.done && (ui.who === 'all' || x.who === 'all' || x.who === ui.who)).length;
+  const todo = ui.liTab === 'todo', n = k => (S.items || []).filter(x => x.list === k && !x.done && !x.del && (ui.who === 'all' || x.who === 'all' || x.who === ui.who)).length;
   // 적은 날짜별로 묶는다 (최근 날짜가 위)
   const groups = {};
   for (const x of liShown().sort((a, b) => a.at - b.at)) (groups[ymd(new Date(x.at || Date.now()))] = groups[ymd(new Date(x.at || Date.now()))] || []).push(x);
   const tds = ymd(new Date()), head = ds => { const d = parse(ds); return `${d.getMonth() + 1}. ${d.getDate()}. (${DOW[d.getDay()]})${ds === tds ? ' · 오늘' : ''}`; };
   const row = x => `<div class="li ${x.done ? 'done' : ''} ${ui.fx === x.id ? 'fx-new' : ''}"><input type="checkbox" class="fit" data-ch="li-done" data-id="${x.id}" ${x.done ? 'checked' : ''} aria-label="완료"><span class="grow" data-act="li-edit" data-id="${x.id}">${esc(x.text)}</span><span class="tag fit">${x.who === 'all' ? '함께' : WHO[x.who]}</span><button class="ghost fit libin" data-act="li-bin" data-id="${x.id}" aria-label="지우기" title="지우기">🗑️</button></div>`;
   const body = Object.keys(groups).sort().reverse().map(ds => `<h3 class="lih">${head(ds)}</h3><div class="lis">${groups[ds].map(row).join('')}</div>`).join('');
+  const trash = ui.liTab === 'bin', gone = (S.items || []).filter(x => x.del && whoOk(x)).sort((a, b) => b.del - a.del);
   return `${backBar('장보기 · 할 일')}
   <div class="who">${whoChips(ui.who, 'who')}</div>
-  <div class="card"><div class="subtabs" style="margin:0 0 10px">${[['shop', `🛒 장보기 ${n('shop') || ''}`], ['todo', `✅ 할 일 ${n('todo') || ''}`]].map(([k, t]) => `<button class="${(todo ? 'todo' : 'shop') === k ? 'on' : ''}" data-act="li-tab" data-id="${k}">${t}</button>`).join('')}</div>
-    <div class="row"><input id="liText" maxlength="200" enterkeyhint="done" placeholder="${todo ? '할 일을 적고 추가' : '살 것을 적고 추가 (예: 우유 2개)'}"><button class="fit pri" data-act="li-add">추가</button></div>
-    ${body || `<div class="sub" style="padding:14px 0;text-align:center">${todo ? '할 일이 없습니다' : '살 것이 없습니다'}</div>`}</div>`;
+  <div class="card"><div class="subtabs" style="margin:0 0 10px">${[['shop', `🛒 장보기 ${n('shop') || ''}`], ['todo', `✅ 할 일 ${n('todo') || ''}`], ['bin', `🗑️ 휴지통 ${gone.length || ''}`]].map(([k, t]) => `<button class="${(trash ? 'bin' : todo ? 'todo' : 'shop') === k ? 'on' : ''}" data-act="li-tab" data-id="${k}">${t}</button>`).join('')}</div>
+    ${trash ? `<div class="lis">${gone.map(x => binRow(x, 'item', x.text, (x.list === 'todo' ? '할 일' : '장보기') + ' · ' + (x.who === 'all' ? '함께' : WHO[x.who]))).join('') || '<div class="sub" style="padding:14px 0;text-align:center">휴지통이 비어 있습니다</div>'}</div>${gone.length ? binFoot('item') : ''}</div>` : `<div class="row"><input id="liText" maxlength="200" enterkeyhint="done" placeholder="${todo ? '할 일을 적고 추가' : '살 것을 적고 추가 (예: 우유 2개)'}"><button class="fit pri" data-act="li-add">추가</button></div>
+    ${body || `<div class="sub" style="padding:14px 0;text-align:center">${todo ? '할 일이 없습니다' : '살 것이 없습니다'}</div>`}</div>`}`;
 }
 const LIST_ACT = {
   'li-tab': id => { ui.liTab = id; },
@@ -1106,8 +1130,8 @@ const LIST_ACT = {
     if (x) { x.text = text; x.who = draft.who; save(); }
     closeModal();
   },
-  'li-del': () => { S.items = (S.items || []).filter(i => i.id !== draft.id); save(); closeModal(); },
-  'li-bin': id => { const el = document.querySelector(`.li [data-act="li-bin"][data-id="${id}"]`); fxOut(el && el.closest('.li'), () => { S.items = (S.items || []).filter(i => i.id !== id); save(); }); return false; },
+  'li-del': () => { const x = (S.items || []).find(i => i.id === draft.id); if (x) { x.del = Date.now(); save(); } closeModal(); },
+  'li-bin': id => { const el = document.querySelector(`.li [data-act="li-bin"][data-id="${id}"]`); fxOut(el && el.closest('.li'), () => { const x = (S.items || []).find(i => i.id === id); if (x) { x.del = Date.now(); save(); } }); return false; },
 };
 const COUPON_ACT = {
   'cp-tab': id => { ui.cpTab = id; },
@@ -1199,14 +1223,14 @@ const ACT = {
   split: () => { fold(ui.split ? 0 : 1); return false; },
   'edit-mode': () => { ui.edit = !ui.edit; ui.sheet = false; ui.split = false; ui.tab = 'cal'; closeModal(); },
   'menu-open': () => {
-    const nCp = (S.coupons || []).filter(c => !c.used).length, nSoon = cpSoon().length, nLi = (S.items || []).filter(x => !x.done).length;
+    const nCp = (S.coupons || []).filter(c => !c.used).length, nSoon = cpSoon().length, nLi = (S.items || []).filter(x => !x.done && !x.del).length, nNt = (S.notes || []).filter(x => !x.del).length;
     modal(`<h2>태린라이프 <span class="sub" style="font-weight:400">버전 ${VER}</span></h2>
       <h3>기능</h3>
       <div class="list mods">
         <div data-act="tab" data-id="cal"><span class="fit">🗓️</span><span class="grow"><b>근무 캘린더</b></span></div>
         <div data-act="tab" data-id="coupon"><span class="fit">🎟️</span><span class="grow"><b>쿠폰함</b><div class="sub">${nSoon ? `<span style="color:var(--red)">3일 안 만료 ${nSoon}장</span>` : '기프티콘·쿠폰 보관'}</div></span><span class="sub fit">${nCp ? nCp + '장' : ''}</span></div>
         <div data-act="tab" data-id="list"><span class="fit">🛒</span><span class="grow"><b>장보기 · 할 일</b><div class="sub">같이 보는 체크 목록</div></span><span class="sub fit">${nLi ? nLi + '개' : ''}</span></div>
-        <div data-act="tab" data-id="note"><span class="fit">📝</span><span class="grow"><b>메모장</b><div class="sub">둘이 같이 보는 메모</div></span><span class="sub fit">${(S.notes || []).length ? S.notes.length + '개' : ''}</span></div>
+        <div data-act="tab" data-id="note"><span class="fit">📝</span><span class="grow"><b>메모장</b><div class="sub">둘이 같이 보는 메모</div></span><span class="sub fit">${nNt ? nNt + '개' : ''}</span></div>
       </div>
       <button style="width:100%;margin-top:12px" data-act="close">닫기</button>`);
     return false;
@@ -1346,6 +1370,7 @@ const ACT = {
   ...COUPON_ACT,
   ...LIST_ACT,
   ...NOTE_ACT,
+  ...BIN_ACT,
 };
 const CH = {
   ed: el => { ui.ed = el.value; if (ui.who !== 'all') { ui.who = el.value; S.settings.view = el.value; store(); } },
@@ -1434,6 +1459,7 @@ function boot() {
   checkJoinLink();
   if (SY) { track(); syncStart(); }
   if (!S.settings.mine && !$('#dlg').open) askMine();
+  setTimeout(purgeBin, 15000); // 상대 폰에서 되돌린 것을 먼저 받아 온 뒤에 오래된 것을 지운다
   // 곧 만료되는 쿠폰은 하루에 한 번 알려 준다
   const soon = cpSoon().length, tdy = ymd(new Date());
   if (soon && localStorage.getItem(KEY + '.cpnote') !== tdy) { localStorage.setItem(KEY + '.cpnote', tdy); setTimeout(() => toast(`🎟️ 3일 안에 만료되는 쿠폰이 ${soon}장 있습니다`), 800); }
