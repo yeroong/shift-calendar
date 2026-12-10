@@ -353,3 +353,23 @@ button.mcam{position:static;width:100%;height:auto;border-radius:10px;padding:12
 .ddr .grow{flex:1;min-width:0}
 .ddn{font-size:calc(16px*var(--ts));white-space:nowrap}
 .ddn.soon{color:var(--pri)}
+
+/* ===== 우리집 냉장고 ===== */
+.frtop{text-align:center;font-size:calc(13px*var(--ts));color:var(--sub);padding:8px 12px 2px}
+.frtop .bad{color:var(--red)}.frtop .soon{color:#e8590c}
+.fridge{margin:8px 12px 16px;border:3px solid #bcd7f0;border-radius:26px;background:#f3f9ff;overflow:hidden}
+.frz{padding:10px 10px 12px;border-bottom:3px solid #bcd7f0;position:relative}
+.frz:last-child{border-bottom:0}
+.frz:nth-child(2){background:#eaf3ff}
+.frz:nth-child(3){background:#fff8ec}
+.frh{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-weight:600;color:#2b4a6b}
+.frh .sub{flex:1;font-weight:400}
+.frh button{padding:5px 11px;border-radius:14px;background:#fff;border-color:#bcd7f0;color:#2b4a6b}
+.frg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.fri{background:#fff;border:1px solid #d9e8f7;border-radius:14px;padding:7px 4px 6px;text-align:center;cursor:pointer;min-width:0}
+.fre{font-size:26px;line-height:1.15}
+.frn{font-size:calc(12px*var(--ts));color:#222;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px}
+.frb{display:inline-block;margin-top:3px;font-size:calc(10.5px*var(--ts));padding:1px 7px;border-radius:9px;background:#eef1f4;color:#5c6670}
+.frb.soon{background:#ffe8cc;color:#d9480f}
+.frb.bad{background:#ffe3e3;color:#c92a2a}
+.fremp{grid-column:1/-1;text-align:center;padding:10px 0}

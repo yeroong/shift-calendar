@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-24'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-25'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -64,6 +64,7 @@ function defaults() {
     items: [],       // 장보기·할 일: { id,list(shop|todo),who,text,done(끝낸 때, 아니면 0),at }
     meals: [],       // 함께 먹은 것: { id,date,text(한 줄 메모),img(사진 판 번호, 없으면 0),at }
     ddays: [],       // 디데이: { id,name,date,kind(up 며칠째|year 매년|lyear 매년 음력|once 한 번),at }
+    fridge: [],      // 우리집 냉장고: { id,name,zone(cold 냉장|frz 냉동|room 실온),exp(날짜 또는 ''),at }
     notes: [],       // 공용 메모장: { id,who,title,body,pin,at,upd }
     coupons: [],     // { id,name,shop,exp,code,memo,img(사진 판 번호, 없으면 0),used(사용한 때, 아니면 0),at }
     settings: {
@@ -267,7 +268,7 @@ function badge(id, quiet) {
   if (!t) return quiet ? '' : '<span class="badge none">-</span>';
   return t.plain ? `<span class="badge plain" style="color:${esc(t.color)}">${esc(t.short)}</span>` : `<span class="badge" style="background:${esc(t.color)};color:${textOn(t.color)}">${esc(t.short)}</span>`;
 }
-const SUBS = ['memos', 'coupon', 'list', 'note', 'dday'], VIEWS = { cal: 1, now: 1, alarm: 1, menu: 1, set: 1, memos: 1, coupon: 1, list: 1, note: 1, dday: 1 }, seen = { tab: '', key: '', ready: false };
+const SUBS = ['memos', 'coupon', 'list', 'note', 'dday', 'fridge'], VIEWS = { cal: 1, now: 1, alarm: 1, menu: 1, set: 1, memos: 1, coupon: 1, list: 1, note: 1, dday: 1, fridge: 1 }, seen = { tab: '', key: '', ready: false };
 // 줄이 접히며 사라진 뒤에 실제로 지운다
 function fxOut(el, done) {
   if (!el || matchMedia('(prefers-reduced-motion:reduce)').matches) { done(); render(); return; }
@@ -283,7 +284,7 @@ function render() {
   const app = $('#app'), key = [ui.who, ui.liTab, ui.cpTab, ui.ntTab, ui.mlTab, ui.mlScope].join('|'), sub = t => SUBS.includes(t);
   const fx = ui.tab !== seen.tab ? (sub(ui.tab) && !sub(seen.tab) ? 'fx-r' : sub(seen.tab) && ui.tab === 'cal' ? 'fx-l' : 'fx-up') : key !== seen.key && ui.tab !== 'cal' ? 'fx-fade' : '';
   seen.tab = ui.tab; seen.key = key;
-  app.innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, menu: viewMenu, set: viewSet, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote, dday: viewDday })[ui.tab]();
+  app.innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, menu: viewMenu, set: viewSet, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote, dday: viewDday, fridge: viewFridge })[ui.tab]();
   app.classList.remove('fx-r', 'fx-l', 'fx-up', 'fx-fade');
   if (fx && seen.ready) { void app.offsetWidth; app.classList.add(fx); }
   seen.ready = true; ui.fx = null;
@@ -701,6 +702,7 @@ function flatOf(s) {
   (s.items || []).forEach(x => put('i_' + x.id, x));
   (s.notes || []).forEach(x => put('n_' + x.id, x));
   (s.ddays || []).forEach(x => put('e_' + x.id, x));
+  (s.fridge || []).forEach(x => put('r_' + x.id, x));
   (s.meals || []).forEach(x => put('f_' + x.id, x));
   return f;
 }
@@ -755,6 +757,15 @@ function applyKey(k, v) {
         : { id, date: v.date, meal: isStr(v.meal) ? v.meal : 'd', name: v.name.slice(0, 100), img: +v.img || 0, at: +v.at || 0 };
       if (!isStr(v.text)) mealDirty = true;
       if (i >= 0) S.meals[i] = x; else S.meals.push(x);
+    }
+  }
+  else if (h === 'r') {
+    S.fridge = S.fridge || [];
+    const id = k.slice(2), i = S.fridge.findIndex(x => x.id === id);
+    if (gone) { if (i >= 0) S.fridge.splice(i, 1); }
+    else if (isObj(v) && v.id === id && isStr(v.name)) {
+      const x = { id, name: v.name.slice(0, 40), zone: FZONE.some(z => z[0] === v.zone) ? v.zone : 'cold', exp: isDate(v.exp) ? v.exp : '', at: +v.at || 0 };
+      if (i >= 0) S.fridge[i] = x; else S.fridge.push(x);
     }
   }
   else if (h === 'e') {
@@ -1234,6 +1245,50 @@ function viewNote() {
     <div class="nts">${list.map(x => `<div class="nt" data-act="note-edit" data-id="${x.id}"><b>${x.pin ? '📌 ' : ''}${esc(x.title || x.body.split('\n')[0] || '제목 없음')}</b>
       <div class="ntp">${esc(x.body.slice(0, 120))}</div><div class="sub"><span class="tag">${x.who === 'all' ? '함께' : WHO[x.who]}</span> ${day(x.upd || x.at)}</div></div>`).join('') || `<div class="sub" style="padding:14px 0;text-align:center">${q ? '찾는 메모가 없습니다' : '메모가 없습니다. 둘 다 가끔 찾는 것들을 적어 두세요.'}</div>`}</div></div>`}`;
 }
+/* ===== 우리집 냉장고: 뭐가 언제까지 있는지 (달력에는 표시하지 않는다) ===== */
+const FZONE = [['cold', '냉장실', '🧊'], ['frz', '냉동실', '❄️'], ['room', '실온 · 선반', '🧺']];
+const FEMO = [['🍲', ['찌개', '전골', '카레', '국', '탕']], ['🥛', ['우유', '두유', '요거트', '요구르트', '요플레']], ['🥚', ['계란', '달걀', '메추리알']], ['🧀', ['치즈']], ['🧈', ['버터']], ['🥬', ['김치', '배추', '상추', '시금치', '깻잎', '쌈', '양배추', '나물']],
+  ['🍗', ['닭', '치킨']], ['🥓', ['햄', '소시지', '베이컨', '스팸']], ['🥩', ['고기', '삼겹', '목살', '소고기', '돼지', '한우', '갈비', '차돌', '등심']], ['🦐', ['새우']], ['🦑', ['오징어', '낙지', '문어', '쭈꾸미']], ['🐟', ['생선', '고등어', '갈치', '연어', '참치', '조기', '회', '명란', '알']],
+  ['🍎', ['사과']], ['🍌', ['바나나']], ['🍓', ['딸기']], ['🍇', ['포도', '블루베리']], ['🍊', ['귤', '오렌지', '한라봉']], ['🍉', ['수박']], ['🍑', ['복숭아', '자두']], ['🍅', ['토마토']], ['🥕', ['당근']], ['🧅', ['양파', '대파', '쪽파', '파']], ['🧄', ['마늘']], ['🥔', ['감자', '고구마']], ['🍄', ['버섯']], ['🥒', ['오이', '애호박', '호박']], ['🌶️', ['고추', '파프리카', '피망']],
+  ['🥟', ['만두']], ['🍞', ['빵', '식빵', '베이글', '케이크']], ['🍦', ['아이스크림', '빙수']], ['🍺', ['맥주']], ['🍶', ['소주', '막걸리', '와인', '술']], ['🧃', ['주스', '음료', '콜라', '사이다']], ['🍜', ['면', '라면', '우동', '파스타']], ['🍚', ['밥', '죽', '떡']], ['🧴', ['소스', '케첩', '마요', '드레싱', '간장', '고추장', '된장', '쌈장', '잼']], ['🥘', ['반찬', '볶음', '조림', '무침', '전', '밀키트']], ['⬜', ['두부', '어묵']]];
+const frEmo = name => (FEMO.find(([, ws]) => ws.some(w => name.includes(w))) || ['🥡'])[0];
+const frGap = x => x.exp ? ddGap(x.exp) : null;
+const frSoon = () => (S.fridge || []).filter(x => x.exp && ddGap(x.exp) <= 3);
+const frBadge = x => { const g = frGap(x); return g === null ? '' : `<span class="frb ${g < 0 ? 'bad' : g <= 3 ? 'soon' : ''}">${g < 0 ? `${-g}일 지남` : g === 0 ? '오늘까지' : 'D-' + g}</span>`; };
+function viewFridge() {
+  const all = (S.fridge || []).slice().sort((a, b) => (a.exp || '9') < (b.exp || '9') ? -1 : (a.exp || '9') > (b.exp || '9') ? 1 : a.at - b.at);
+  const bad = all.filter(x => x.exp && ddGap(x.exp) < 0).length, soon = frSoon().length - bad;
+  const box = ([k, n, e]) => { const list = all.filter(x => x.zone === k);
+    return `<div class="frz"><div class="frh"><span>${e} ${n}</span><span class="sub">${list.length ? list.length + '개' : ''}</span><button class="fit" data-act="fr-new" data-id="${k}">+ 넣기</button></div>
+      <div class="frg">${list.map(x => `<div class="fri ${ui.fx === x.id ? 'fx-new' : ''}" data-act="fr-edit" data-id="${x.id}"><div class="fre">${frEmo(x.name)}</div><div class="frn">${esc(x.name)}</div>${frBadge(x)}</div>`).join('') || '<div class="sub fremp">텅 비었어요</div>'}</div></div>`; };
+  return `${backBar('우리집 냉장고')}
+  <div class="frtop">${all.length ? (bad || soon ? `${bad ? `<b class="bad">지난 것 ${bad}개</b>` : ''}${bad && soon ? ' · ' : ''}${soon ? `<b class="soon">빨리 먹어요 ${soon}개</b>` : ''}` : '다 넉넉해요 😋') : '냉장고에 넣은 것을 적어 두세요 🐧'}</div>
+  <div class="fridge">${FZONE.map(box).join('')}</div>`;
+}
+function frModal() {
+  const x = draft, isNew = !(S.fridge || []).some(n => n.id === x.id);
+  modal(`<h2>${isNew ? '냉장고에 넣기' : frEmo(x.name) + ' ' + esc(x.name)}</h2>
+    <input id="frName" maxlength="40" value="${esc(x.name)}" placeholder="이름 (예: 우유, 김치찌개)">
+    <label>어디에</label><div class="chips">${FZONE.map(([k, n, e]) => `<button class="chip plain ${x.zone === k ? 'cur' : ''}" data-act="fr-zone" data-id="${k}">${e} ${n}</button>`).join('')}</div>
+    <label>언제까지</label><div class="chips">${[[3, '3일'], [7, '1주'], [14, '2주'], [30, '1달'], [90, '3달'], [0, '날짜 없음']].map(([n, t]) => `<button class="chip plain" data-act="fr-days" data-id="${n}">${t}</button>`).join('')}</div>
+    <input type="date" id="frExp" value="${esc(x.exp)}" style="margin-top:8px">
+    <div class="row" style="margin-top:16px">${!isNew ? '<button class="fit" data-act="fr-out">🍽️ 다 먹었어요</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="fr-save">${isNew ? '넣기' : '저장'}</button></div>`);
+}
+const FRIDGE_ACT = {
+  'fr-new': id => openDraft('fridge', { id: uid() + uid(), name: '', zone: id || 'cold', exp: '', at: Date.now() }, frModal),
+  'fr-edit': id => { const x = (S.fridge || []).find(n => n.id === id); return x ? openDraft('fridge', { ...x }, frModal) : false; },
+  'fr-zone': id => { draft.zone = id; document.querySelectorAll('#dlg [data-act=fr-zone]').forEach(b => b.classList.toggle('cur', b.dataset.id === id)); return false; },
+  'fr-days': id => { $('#frExp').value = +id ? ymd(addDays(parse(ymd(new Date())), +id)) : ''; return false; },
+  'fr-save': () => {
+    const x = draft; x.name = $('#frName').value.trim(); x.exp = $('#frExp').value || '';
+    if (!x.name) { toast('이름을 입력하세요'); return false; }
+    S.fridge = S.fridge || [];
+    const i = S.fridge.findIndex(n => n.id === x.id);
+    if (i >= 0) S.fridge[i] = x; else { S.fridge.push(x); ui.fx = x.id; }
+    save(); closeModal();
+  },
+  'fr-out': () => { S.fridge = (S.fridge || []).filter(n => n.id !== draft.id); save(); closeModal(); toast('냉장고에서 꺼냈어요'); },
+};
 /* ===== 디데이: 며칠째 · 며칠 남음 ===== */
 const DKIND = [['up', '며칠째 (결혼, 사귄 날)'], ['year', '매년 (생일, 기념일)'], ['lyear', '매년 음력 (음력 생일)'], ['once', '한 번 (여행, 시험)']];
 const ddGap = ds => Math.round((parse(ds) - parse(ymd(new Date()))) / 864e5);
@@ -1461,6 +1516,7 @@ const ACT = {
         <div data-act="tab" data-id="coupon"><span class="fit">🎟️</span><span class="grow"><b>쿠폰함</b><div class="sub">${nSoon ? `<span style="color:var(--red)">3일 안 만료 ${nSoon}장</span>` : '기프티콘·쿠폰 보관'}</div></span><span class="sub fit">${nCp ? nCp + '장' : ''}</span></div>
         <div data-act="tab" data-id="list"><span class="fit">🛒</span><span class="grow"><b>장보기 · 할 일</b><div class="sub">같이 보는 체크 목록</div></span><span class="sub fit">${nLi ? nLi + '개' : ''}</span></div>
         <div data-act="tab" data-id="note"><span class="fit">📝</span><span class="grow"><b>메모장</b><div class="sub">둘이 같이 보는 메모</div></span><span class="sub fit">${nNt ? nNt + '개' : ''}</span></div>
+        <div data-act="tab" data-id="fridge"><span class="fit">🧊</span><span class="grow"><b>우리집 냉장고</b><div class="sub">${frSoon().length ? `<span style="color:var(--red)">빨리 먹어야 할 것 ${frSoon().length}개</span>` : '뭐가 언제까지 있는지'}</div></span><span class="sub fit">${(S.fridge || []).length ? S.fridge.length + '개' : ''}</span></div>
         <div data-act="tab" data-id="dday"><span class="fit">💗</span><span class="grow"><b>디데이</b><div class="sub">기념일·생일까지 며칠</div></span><span class="sub fit">${(S.ddays || []).length ? S.ddays.length + '개' : ''}</span></div>
       </div>
       <button style="width:100%;margin-top:12px" data-act="close">닫기</button>`);
@@ -1602,6 +1658,7 @@ const ACT = {
   ...LIST_ACT,
   ...NOTE_ACT,
   ...DDAY_ACT,
+  ...FRIDGE_ACT,
   ...BIN_ACT,
   ...MEAL_ACT,
 };
