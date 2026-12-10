@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-18'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-19'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -744,9 +744,9 @@ function applyKey(k, v) {
   else if (h === 'f') {
     S.meals = S.meals || [];
     const id = k.slice(2), i = S.meals.findIndex(x => x.id === id);
-    if (gone) { if (i >= 0) S.meals.splice(i, 1); }
+    if (gone) { if (i >= 0) S.meals.splice(i, 1); delete cpImg[id]; idbDo('readwrite', st => st.delete(id)).catch(() => {}); }
     else if (isObj(v) && v.id === id && isStr(v.name) && isDate(v.date)) {
-      const x = { id, date: v.date, meal: MTIME.some(t => t[0] === v.meal) ? v.meal : 'd', name: v.name.slice(0, 100), cat: MCAT.some(c => c[0] === v.cat) ? v.cat : 'etc', shop: isStr(v.shop) ? v.shop.slice(0, 100) : '', how: MHOW.some(t => t[0] === v.how) ? v.how : '', who: WHO[v.who] ? v.who : 'all', at: +v.at || 0 };
+      const x = { id, date: v.date, meal: MTIME.some(t => t[0] === v.meal) ? v.meal : 'd', name: v.name.slice(0, 100), cat: MCAT.some(c => c[0] === v.cat) ? v.cat : 'etc', shop: isStr(v.shop) ? v.shop.slice(0, 100) : '', how: MHOW.some(t => t[0] === v.how) ? v.how : '', who: WHO[v.who] ? v.who : 'all', at: +v.at || 0, img: +v.img || 0 };
       if (i >= 0) S.meals[i] = x; else S.meals.push(x);
     }
   }
@@ -790,7 +790,7 @@ function syncConnect(c) {
   // 손대지 않은 기본값은 시각 0 으로 두어, 상대가 이미 적어 둔 내용을 덮어쓰지 않게 한다
   const f = flatOf(S), def = flatOf(defaults()); meta = {};
   for (const k in f) meta[k] = { j: f[k], u: def[k] === f[k] ? 0 : 1, s: -1 };
-  saveMeta(); qSet('.imgup', (S.coupons || []).filter(x => x.img).map(x => x.id)); qSet('.imgdel', []); syncStart();
+  saveMeta(); qSet('.imgup', [...(S.coupons || []), ...(S.meals || [])].filter(x => x.img).map(x => x.id)); qSet('.imgdel', []); syncStart();
 }
 function syncDisconnect() { syncStop(); SY = null; meta = {}; localStorage.removeItem(SKEY); localStorage.removeItem(MKEY); }
 function syncStop() { clearTimeout(pushT); clearTimeout(retryT); if (es) { es.close(); es = null; } mirror = null; gotSnap = false; syState = 'wait'; }
@@ -952,7 +952,7 @@ async function flushImgs() {
   try {
     for (const id of qGet('.imgdel')) { const r = await fetch(imgUrl(id), { method: 'DELETE' }); if (!r.ok) throw 0; qSet('.imgdel', qGet('.imgdel').filter(x => x !== id)); }
     for (const id of qGet('.imgup')) {
-      const c = (S.coupons || []).find(x => x.id === id), o = c && c.img ? await idbDo('readonly', s => s.get(id)) : null;
+      const c = [...(S.coupons || []), ...(S.meals || [])].find(x => x.id === id), o = c && c.img ? await idbDo('readonly', s => s.get(id)) : null;
       if (o && SY === sy) { const r = await fetch(imgUrl(id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) }); if (!r.ok) throw 0; }
       qSet('.imgup', qGet('.imgup').filter(x => x !== id));
     }
@@ -1082,21 +1082,25 @@ function viewMenu() {
   const dow = Array.from({ length: 7 }, (_, i) => { const w = (i + ws) % 7; return `<div class="dow" style="${w === 0 ? 'color:var(--red)' : w === 6 ? 'color:var(--blue)' : ''}">${DOW[w]}</div>`; }).join('');
   const cells = monthDates(ui.y, ui.m).map(d => {
     const ds = ymd(d), ms = mealsOn(ds), red = d.getDay() === 0 || (S.settings.holidays && holidayName(d));
-    return `<div class="mc ${ds === ui.sel ? 'sel' : ''} ${ds === tds ? 'tdy' : ''}" data-act="meal-pick" data-id="${ds}"><div class="n" style="${red ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''}">${d.getDate()}</div>${ms.slice(0, 3).map(x => `<div class="mn" style="background:${mcat(x.cat)[2]}">${esc(x.name)}</div>`).join('')}${ms.length > 3 ? `<div class="mmore">+${ms.length - 3}</div>` : ''}</div>`;
+    return `<div class="mc ${ds === ui.sel ? 'sel' : ''} ${ds === tds ? 'tdy' : ''}" data-act="meal-pick" data-id="${ds}"><div class="n" style="${red ? 'color:var(--red)' : d.getDay() === 6 ? 'color:var(--blue)' : ''}">${d.getDate()}</div>${ms.slice(0, 3).map(x => `<div class="mn" style="background:${mcat(x.cat)[2]}">${esc(x.name)}</div>`).join('')}${ms.length > 3 ? `<div class="mmore">+${ms.length - 3}</div>` : ''}${ms.some(x => x.img) ? '<i class="mcam"></i>' : ''}</div>`;
   }).join('');
   const sd = parse(ui.sel), day = mealsOn(ui.sel), cnt = {};
   mealsAll().forEach(x => { cnt[x.name] = (cnt[x.name] || 0) + 1; });
   const fav = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).slice(0, 8), cur = ui.mlMeal || mealNow();
   return `${monthNav()}${tabs}<div class="mg">${dow}${'<div></div>'.repeat(blanks)}${cells}</div></div>
   <div class="card mlcard"><h3 class="lih" style="margin-top:0">${sd.getMonth() + 1}월 ${sd.getDate()}일 (${DOW[sd.getDay()]})${ui.sel === tds ? ' · 오늘' : ''}</h3>
-    <div class="lis">${day.map(x => `<div class="li ${ui.fx === x.id ? 'fx-new' : ''}" data-act="meal-edit" data-id="${x.id}" style="cursor:pointer"><span class="tag fit">${MTIME.find(t => t[0] === x.meal)[1]}</span><span class="grow">${esc(x.name)}${x.shop ? ` <span class="sub">${esc(x.shop)}</span>` : ''}</span>${x.how ? `<span class="sub fit">${MHOW.find(t => t[0] === x.how)[1]}</span>` : ''}<span class="tag fit" style="background:${mcat(x.cat)[2]};color:#fff">${mcat(x.cat)[1]}</span></div>`).join('') || '<div class="sub" style="padding:8px 0">기록이 없습니다</div>'}</div>
+    <div class="lis">${day.map(x => `<div class="li ${ui.fx === x.id ? 'fx-new' : ''}" data-act="meal-edit" data-id="${x.id}" style="cursor:pointer"><span class="tag fit">${MTIME.find(t => t[0] === x.meal)[1]}</span>${x.img ? `<img class="mth fit" data-cp="${x.id}" alt="" ${cpSrc(x) ? `src="${cpSrc(x)}"` : 'hidden'}>` : ''}<span class="grow">${esc(x.name)}${x.shop ? ` <span class="sub">${esc(x.shop)}</span>` : ''}</span>${x.how ? `<span class="sub fit">${MHOW.find(t => t[0] === x.how)[1]}</span>` : ''}<span class="tag fit" style="background:${mcat(x.cat)[2]};color:#fff">${mcat(x.cat)[1]}</span></div>`).join('') || '<div class="sub" style="padding:8px 0">기록이 없습니다</div>'}</div>
     <div class="row mlrow" style="margin-top:8px"><select class="fit" data-ch="ml-meal" id="mlMeal" aria-label="끼니">${MTIME.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('')}</select><input id="mlText" maxlength="100" enterkeyhint="done" placeholder="먹은 것 (예: 김치찌개)"><button class="fit pri" data-act="meal-add">추가</button></div>
     ${fav.length ? `<div class="chips" style="margin-top:8px">${fav.map(k => `<button class="chip plain" data-act="meal-quick" data-id="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}
     <button class="ghost sub" style="margin-top:8px;padding-left:0" data-act="meal-bulk">여러 개 한꺼번에 넣기</button></div>`;
 }
 function mealModal() {
   const x = draft, opt = (list, cur) => list.map(([k, n]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${n}</option>`).join('');
-  modal(`<h2>먹은 것</h2><input id="meName" maxlength="100" value="${esc(x.name)}" placeholder="메뉴 이름">
+  const src = draftImg === undefined ? (x.img ? cpSrc(x) : '') : draftImg, has = draftImg === undefined ? !!x.img : !!draftImg;
+  modal(`<h2>먹은 것</h2>
+    <div class="cpimg">${has ? `<img ${draftImg === undefined ? `data-cp="${x.id}"` : ''} alt="음식 사진" ${src ? `src="${src}"` : 'hidden'}>` : '<div class="sub">사진 없음</div>'}</div>
+    <div class="row" style="margin-bottom:10px"><button data-act="meal-photo">📷 사진 ${has ? '바꾸기' : '넣기'}</button>${has ? '<button class="fit" data-act="meal-unphoto">사진 빼기</button>' : ''}</div>
+    <input id="meName" maxlength="100" value="${esc(x.name)}" placeholder="메뉴 이름">
     <div class="row" style="margin-top:8px"><div><label>날짜</label><input type="date" id="meDate" value="${esc(x.date)}"></div><div><label>끼니</label><select id="meMeal">${opt(MTIME, x.meal)}</select></div></div>
     <div class="row" style="margin-top:8px"><div><label>분류</label><select id="meCat">${opt(MCAT, x.cat)}</select></div><div><label>어떻게</label><select id="meHow">${opt([['', '선택 안 함'], ...MHOW], x.how)}</select></div></div>
     <label>가게 (선택)</label><input id="meShop" maxlength="100" value="${esc(x.shop)}">
@@ -1118,6 +1122,8 @@ function mealParse(text) {
   });
   return { out, bad };
 }
+function syncMeal() { Object.assign(draft, { name: $('#meName').value.trim(), date: $('#meDate').value || draft.date, meal: $('#meMeal').value, cat: $('#meCat').value, how: $('#meHow').value, shop: $('#meShop').value.trim() }); }
+function mealImgDrop(id) { delete cpImg[id]; idbDo('readwrite', st => st.delete(id)).catch(() => {}); qSet('.imgup', qGet('.imgup').filter(k => k !== id)); if (SY) qSet('.imgdel', [...qGet('.imgdel'), id]); }
 const MEAL_ACT = {
   'meal-bulk': () => { modal(`<h2>여러 개 한꺼번에 넣기</h2><div class="sub">한 줄에 하나씩 <b>날짜 끼니 분류 메뉴</b> 순서로 적습니다. 분류는 빼도 됩니다.<br>예: 2026-12-05 점심 중식 짬뽕 | 집밥</div>
     <textarea id="mbText" style="min-height:220px;margin-top:8px" placeholder="2026-12-05 점심 중식 짬뽕"></textarea>
@@ -1143,15 +1149,26 @@ const MEAL_ACT = {
     mealPush(text, $('#mlMeal').value); render(); $('#mlText').focus(); return false;
   },
   'meal-quick': id => { mealPush(id, $('#mlMeal').value); },
-  'meal-edit': id => { const x = (S.meals || []).find(m => m.id === id); return x ? openDraft('meal', { ...x }, mealModal) : false; },
+  'meal-edit': id => { const x = (S.meals || []).find(m => m.id === id); draftImg = undefined; return x ? openDraft('meal', { ...x }, mealModal) : false; },
+  'meal-photo': () => { syncMeal(); pickImage(d => { if (draftKind !== 'meal') return; draftImg = d; mealModal(); }); return false; },
+  'meal-unphoto': () => { syncMeal(); draftImg = ''; mealModal(); return false; },
   'meal-who': id => { draft.who = id; document.querySelectorAll('#dlg .who button').forEach(b => b.classList.toggle('on', b.dataset.id === id)); return false; },
   'meal-save': () => {
-    const name = $('#meName').value.trim(), x = (S.meals || []).find(m => m.id === draft.id);
-    if (!name) { toast('메뉴 이름을 입력하세요'); return false; }
-    if (x) { Object.assign(x, { name, date: $('#meDate').value || x.date, meal: $('#meMeal').value, cat: $('#meCat').value, how: $('#meHow').value, shop: $('#meShop').value.trim(), who: draft.who }); save(); }
+    syncMeal();
+    const x = (S.meals || []).find(m => m.id === draft.id), img = draftImg;
+    if (!draft.name) { toast('메뉴 이름을 입력하세요'); return false; }
+    if (x) {
+      const { name, date, meal, cat, how, shop, who } = draft; Object.assign(x, { name, date, meal, cat, how, shop, who });
+      if (img !== undefined) {
+        x.img = img ? Date.now() : 0;
+        if (img) { cpImg[x.id] = { v: x.img, d: img, t: Date.now() }; const v = x.img, id = x.id; idbDo('readwrite', st => st.put({ v, d: img }, id)).then(() => { qSet('.imgup', [...qGet('.imgup'), id]); flushImgs(); }, () => toast('사진을 이 폰에 저장하지 못했습니다')); }
+        else mealImgDrop(x.id);
+      }
+      save();
+    }
     closeModal();
   },
-  'meal-del': () => { if (!confirm('이 기록을 삭제할까요?')) return false; S.meals = (S.meals || []).filter(m => m.id !== draft.id); save(); closeModal(); },
+  'meal-del': () => { if (!confirm('이 기록을 삭제할까요?')) return false; const id = draft.id, had = (S.meals || []).some(m => m.id === id && m.img); S.meals = (S.meals || []).filter(m => m.id !== id); if (had) mealImgDrop(id); save(); closeModal(); },
 };
 /* ===== 휴지통 (장보기·할 일·메모장): 지운 것을 7일 동안 둔다 ===== */
 const BIN_DAYS = 7, DAY_MS = 864e5;
@@ -1590,7 +1607,7 @@ function boot() {
   const soon = cpSoon().length, tdy = ymd(new Date());
   if (soon && localStorage.getItem(KEY + '.cpnote') !== tdy) { localStorage.setItem(KEY + '.cpnote', tdy); setTimeout(() => toast(`🎟️ 3일 안에 만료되는 쿠폰이 ${soon}장 있습니다`), 800); }
   // 지워진 쿠폰의 사진이 폰에 남아 있으면 정리한다
-  idbDo('readonly', st => st.getAllKeys()).then(ks => { const ids = new Set((S.coupons || []).map(c => c.id)); for (const k of ks) if (!ids.has(k)) idbDo('readwrite', st => st.delete(k)).catch(() => {}); }).catch(() => {});
+  idbDo('readonly', st => st.getAllKeys()).then(ks => { const ids = new Set([...(S.coupons || []), ...(S.meals || [])].map(c => c.id)); for (const k of ks) if (!ids.has(k)) idbDo('readwrite', st => st.delete(k)).catch(() => {}); }).catch(() => {});
   alarmTick(); setInterval(alarmTick, 20000);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     // 새 버전이 설치되면 한 번 자동으로 다시 불러와, 앱을 여러 번 껐다 켜지 않아도 되게 한다
