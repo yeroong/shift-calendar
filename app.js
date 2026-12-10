@@ -657,11 +657,18 @@ const pairCode = () => SY ? 'CAL-' + btoa(SY.url + '|' + SY.room) : '';
 const joinLink = () => location.origin + location.pathname + '#j=' + pairCode();
 // 달력 연결 코드(CAL-…)면 주소와 방, 가계부 연결 코드(TAERIN-…)면 주소만 꺼낸다
 function parseCode(s) {
-  try {
-    const m = String(s || '').match(/(CAL|TAERIN)-([A-Za-z0-9+/=]+)/), [u, r] = atob(m[2]).split('|'), url = cleanUrl(u);
-    if (!url) return null;
-    return m[1] === 'CAL' ? (okRoom(r) ? { url, room: r } : null) : { url };
-  } catch (e) { return null; }
+  let t = String(s || '');
+  try { t = decodeURIComponent(t); } catch (e) { /* % 가 섞인 글은 그대로 */ }
+  t = t.replace(/\s+/g, ''); // 복사하다 섞인 줄바꿈·공백 제거
+  const m = t.match(/(CAL|TAERIN)-([A-Za-z0-9+/_-]+)/i);
+  if (m) {
+    try {
+      const [u, r] = atob(m[2].replace(/-/g, '+').replace(/_/g, '/')).split('|'), url = cleanUrl(u), kind = m[1].toUpperCase();
+      if (url) { if (kind !== 'CAL') return { url }; if (okRoom(r)) return { url, room: r }; }
+    } catch (e) { /* 아래에서 주소를 직접 찾는다 */ }
+  }
+  const d = t.match(/https:\/\/[a-z0-9.-]+\.(firebaseio\.com|firebasedatabase\.app)/i); // Firebase 주소를 그대로 붙여 넣은 경우
+  return d && cleanUrl(d[0]) ? { url: cleanUrl(d[0]) } : null;
 }
 function flatOf(s) {
   const f = {}, put = (k, v) => { if (/^[\w-]{1,80}$/.test(k)) f[k] = JSON.stringify(v); };
@@ -824,6 +831,7 @@ function syncModal() {
     <h3>처음 만들기</h3>
     <input id="syUrl" autocapitalize="off" autocomplete="off" placeholder="가계부 연결 코드(TAERIN-…) 또는 Firebase 주소">
     <div class="sub" style="margin-top:4px">태린 가계부의 연결 코드를 붙여 넣으면 같은 Firebase 를 쓰되, 가계부와 섞이지 않는 달력 전용 방을 새로 만듭니다.</div>
+    <div id="syErr" style="color:var(--red);font-size:12.5px;margin-top:6px"></div>
     <button class="pri" style="width:100%;margin-top:8px" data-act="sync-make">만들기</button>
     <h3>받은 링크로 합류하기</h3>
     <input id="syCode" autocapitalize="off" autocomplete="off" placeholder="받은 연결 링크 또는 코드 (CAL-…)">
@@ -835,7 +843,14 @@ const SYNC_ACT = {
   'sync-open': syncModal,
   'sync-make': () => {
     const raw = $('#syUrl').value, c = parseCode(raw), url = c ? c.url : cleanUrl(raw);
-    if (!url) { toast('주소나 코드가 올바르지 않습니다'); return false; }
+    if (!url) {
+      const el = $('#syErr');
+      el.textContent = !raw.trim() ? '칸이 비어 있습니다. 가계부의 연결 코드를 붙여 넣어 주세요.'
+        : /github\.io|#j=/.test(raw) && !/TAERIN-/i.test(raw) ? '가계부 주소만 들어왔고 코드(TAERIN-…)가 빠졌습니다. 가계부 설정 → 상대 폰 연결하기 화면의 "연결 코드" 칸을 길게 눌러 복사해 주세요.'
+        : /TAERIN-/i.test(raw) ? '코드가 중간에 잘린 것 같습니다. 가계부의 "연결 코드" 칸을 눌러 전체가 선택된 상태에서 복사해 주세요.'
+        : 'TAERIN- 으로 시작하는 가계부 연결 코드나 https://…firebaseio.com 주소가 아닙니다. (지금 들어온 글: ' + raw.trim().slice(0, 24) + '…)';
+      return false;
+    }
     const b = new Uint8Array(24); crypto.getRandomValues(b);
     syncConnect({ url, room: [...b].map(x => x.toString(16).padStart(2, '0')).join('') }); syncModal(); render(); return false;
   },
@@ -1089,5 +1104,5 @@ function boot() {
   alarmTick(); setInterval(alarmTick, 20000);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-window.__app = { get S() { return S; }, ui, shiftOf, holidaysOf, lunar, typeMinutes, dayInfo, stats, periodDates, memosOn, alarmMatches, dueAlarms, buildICS, flatOf, sync: () => ({ SY, meta, syState }), parseICS, captureMonth, monthDates, newMemo, render, save, defaults, ACT };
+window.__app = { get S() { return S; }, ui, shiftOf, holidaysOf, lunar, typeMinutes, dayInfo, stats, periodDates, memosOn, alarmMatches, dueAlarms, buildICS, flatOf, parseCode, sync: () => ({ SY, meta, syState }), parseICS, captureMonth, monthDates, newMemo, render, save, defaults, ACT };
 boot();
