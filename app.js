@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-22'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-23'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -1057,17 +1057,6 @@ const cpById = id => (S.coupons || []).find(c => c.id === id);
 const MCAT = [['kr', '한식', '#e8590c'], ['cn', '중식', '#e03131'], ['jp', '일식', '#1971c2'], ['ws', '양식', '#2f9e44'], ['bs', '분식', '#f08c00'], ['ck', '치킨', '#a61e4d'], ['pz', '피자', '#c2255c'], ['cf', '카페', '#7048e8'], ['etc', '기타', '#868e96']];
 const MTIME = [['b', '아침'], ['l', '점심'], ['d', '저녁'], ['n', '야식']];
 // 이름으로 분류를 짐작한다 (앞쪽 분류가 먼저)
-const MKW = [['ck', ['치킨', '닭강정', '통닭']], ['pz', ['피자']],
-  ['cn', ['짜장', '짬뽕', '탕수', '마라', '훠궈', '양꼬치', '딤섬', '꿔바로우', '유린기', '깐풍']],
-  ['kr', ['김치볶음밥', '회무침', '물회', '육회', '숙회']],
-  ['jp', ['초밥', '스시', '라멘', '돈까스', '돈카츠', '우동', '소바', '덮밥', '규동', '사시미', '텐동', '오마카세', '샤브', '회']],
-  ['bs', ['떡볶이', '김밥', '순대', '튀김', '라면', '어묵', '만두', '쫄면', '핫도그']],
-  ['cf', ['커피', '라떼', '아메리카노', '케이크', '빵', '디저트', '빙수', '스무디', '와플', '도넛']],
-  ['ws', ['파스타', '스테이크', '버거', '샐러드', '리조또', '브런치', '샌드위치', '타코', '커리', '카레', '등갈비', '폭립']],
-  ['cn', ['볶음밥']],
-  ['kr', ['찌개', '국밥', '비빔', '불고기', '갈비', '삼겹', '냉면', '칼국수', '백반', '보쌈', '족발', '국수', '전골', '쌈', '제육', '김치', '된장', '곱창', '막창', '닭발', '죽', '수육', '구이', '백숙', '찜', '볶음', '탕', '국', '밥']]];
-const mcat = id => MCAT.find(c => c[0] === id) || MCAT[MCAT.length - 1];
-const mealGuess = name => (MKW.find(([, ws]) => ws.some(w => name.includes(w))) || ['etc'])[0];
 const dishes = t => String(t).split(/[,，、·\/]+/).map(x => x.trim()).filter(Boolean);
 const mealsAll = () => (S.meals || []).filter(x => isStr(x.text));
 const mealTop = ms => ms.find(x => x.img && x.top) || ms.find(x => x.img);
@@ -1092,19 +1081,8 @@ function mealMigrate() {
   save();
 }
 function viewMenu() {
-  const stat = ui.mlTab === 'cat', album = ui.mlTab === 'album', ws = S.settings.weekStart, tds = ymd(new Date()), mk = `${ui.y}-${pad(ui.m + 1)}-`;
-  const tabs = `<div class="card mlcard"><div class="subtabs" style="margin:0 0 8px">${[['', '달력'], ['album', '앨범'], ['cat', '자주 먹은 것']].map(([k, t]) => `<button class="${(ui.mlTab || '') === k ? 'on' : ''}" data-act="meal-tab" data-id="${k}">${t}</button>`).join('')}</div>`;
-  if (stat) {
-    const all = ui.mlScope === 'all', list = mealsAll().filter(x => all || x.date.startsWith(mk)), g = {};
-    list.forEach(x => dishes(x.text).forEach(n => { const o = g[n] = g[n] || { n: 0, last: '' }; o.n++; if (x.date > o.last) o.last = x.date; }));
-    const body = MCAT.map(([id, n, col]) => {
-      const names = Object.keys(g).filter(k => mealGuess(k) === id).sort((a, b) => g[b].n - g[a].n || g[b].last.localeCompare(g[a].last)); if (!names.length) return null;
-      const tot = names.reduce((t, k) => t + g[k].n, 0);
-      return [tot, `<h3 class="lih"><i class="mdot" style="background:${col}"></i>${n} · ${tot}번</h3><div class="lis">${names.map(k => `<div class="li"><span class="grow">${esc(k)}</span><span class="sub fit">마지막 ${md(g[k].last)}</span><b class="fit mlx">${g[k].n}번</b></div>`).join('')}</div>`];
-    }).filter(Boolean).sort((a, b) => b[0] - a[0]).map(x => x[1]).join('');
-    return `${monthNav()}${tabs}<div class="chips" style="margin-bottom:6px">${[['', `${ui.m + 1}월`], ['all', '전체 기간']].map(([k, t]) => `<button class="chip plain ${(all ? 'all' : '') === k ? 'cur' : ''}" data-act="meal-scope" data-id="${k}">${t}</button>`).join('')}</div>
-      ${list.length ? `<div class="sub">기록 ${list.length}개 · 분류는 이름을 보고 자동으로 나눕니다</div>${body}` : '<div class="sub" style="padding:14px 0;text-align:center">기록이 없습니다</div>'}</div>`;
-  }
+  const album = ui.mlTab === 'album', ws = S.settings.weekStart, tds = ymd(new Date()), mk = `${ui.y}-${pad(ui.m + 1)}-`;
+  const tabs = `<div class="card mlcard"><div class="subtabs" style="margin:0 0 8px">${[['', '달력'], ['album', '앨범']].map(([k, t]) => `<button class="${(album ? 'album' : '') === k ? 'on' : ''}" data-act="meal-tab" data-id="${k}">${t}</button>`).join('')}</div>`;
   const pic = (x, cls) => `<img class="${cls}" data-cp="${x.id}" alt="" ${cpSrc(x) ? `src="${cpSrc(x)}"` : 'hidden'}>`;
   if (album) {
     const list = mealsAll().filter(x => x.img && x.date.startsWith(mk)).sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
@@ -1119,15 +1097,12 @@ function viewMenu() {
     }).join('')}</div>`;
   };
   const top = mealTop(mealsOn(ui.sel));
-  const sd = parse(ui.sel), day = mealsOn(ui.sel), cnt = {};
-  mealsAll().forEach(x => dishes(x.text).forEach(n => { cnt[n] = (cnt[n] || 0) + 1; }));
-  const fav = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).slice(0, 8);
+  const sd = parse(ui.sel), day = mealsOn(ui.sel);
   return `${monthNav()}${tabs}<div id="mpager"><div id="mtrack">${G(-1)}${G(0)}${G(1)}</div></div></div>
   <div class="card mlcard"><h3 class="lih" style="margin:0 0 6px">${sd.getMonth() + 1}월 ${sd.getDate()}일 (${DOW[sd.getDay()]})${ui.sel === tds ? ' · 오늘' : ''}</h3>
     <button class="pri mcam" data-act="meal-cam">📷 사진 올리기</button>
     <div class="mes ${day.length > 1 ? 'two' : ''}">${day.map(x => `<div class="me ${ui.fx === x.id ? 'fx-new' : ''}" data-act="meal-edit" data-id="${x.id}">${x.img ? pic(x, 'mep') : ''}${day.filter(m => m.img).length > 1 && top && top.id === x.id ? '<span class="mstar">⭐ 대표</span>' : ''}<div class="met">${esc(x.text) || '<span class="sub">눌러서 메뉴 적기</span>'}</div></div>`).join('') || '<div class="sub" style="padding:4px 0 2px">아직 올린 사진이 없습니다</div>'}</div>
     <div class="row mlrow" style="margin-top:10px"><input id="mlText" maxlength="300" enterkeyhint="done" placeholder="사진 없이 메뉴만 적기 (예: 김치찌개, 알탕)"><button class="fit" data-act="meal-add">추가</button></div>
-    ${fav.length ? `<div class="chips" style="margin-top:8px">${fav.map(k => `<button class="chip plain" data-act="meal-chip" data-id="${esc(k)}">${esc(k)}</button>`).join('')}</div>` : ''}
     <button class="ghost sub" style="margin-top:8px;padding-left:0" data-act="meal-bulk">여러 개 한꺼번에 넣기</button></div>`;
 }
 function mealModal() {
@@ -1159,7 +1134,6 @@ function mealParse(text) {
 }
 const MEAL_ACT = {
   'meal-tab': id => { ui.mlTab = id; },
-  'meal-scope': id => { ui.mlScope = id; },
   'meal-pick': id => { ui.sel = id; },
   'meal-cam': () => {
     const date = ui.sel;
@@ -1176,7 +1150,6 @@ const MEAL_ACT = {
     (S.meals || []).forEach(m => { if (m.date === draft.date) { if (m.id === draft.id) m.top = 1; else delete m.top; } });
     draft.top = 1; save(); mealModal(); toast('대표 사진으로 정했습니다'); return false;
   },
-  'meal-chip': id => { const el = $('#mlText'), cur = dishes(el.value); if (!cur.includes(id)) el.value = [...cur, id].join(', '); el.focus(); return false; },
   'meal-add': () => {
     const el = $('#mlText'), text = el.value.trim();
     if (!text) { el.focus(); return false; }
