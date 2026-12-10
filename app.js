@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-4'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.10-5'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -951,7 +951,7 @@ function pickImage(cb) {
       const k = Math.min(1, 1100 / Math.max(im.width, im.height)), c = document.createElement('canvas');
       c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(u); cb(c.toDataURL('image/jpeg', .8));
+      URL.revokeObjectURL(u); cb(c.toDataURL('image/jpeg', .8), im);
     };
     im.onerror = () => { URL.revokeObjectURL(u); toast('사진을 읽지 못했습니다'); };
     im.src = u;
@@ -968,6 +968,24 @@ function cpDday(c) {
 const cpPic = (c, cls) => { const src = cpSrc(c); return c.img ? `<img class="${cls}" data-cp="${c.id}" alt="" ${src ? `src="${src}"` : 'hidden'}>` : ''; };
 const cpWho = c => WHO[c.who] ? c.who : 'all';
 const whoChips = (cur, act) => [['all', '함께'], ['tw', '태원'], ['yr', '예린']].map(([k, n]) => `<button class="${cur === k ? 'on' : ''}" data-act="${act}" data-id="${k}">${n}</button>`).join('');
+// 사진 속 바코드 번호를 읽는다 (기기가 지원할 때만). 여러 개면 QR 보다 막대 바코드를 먼저 고른다
+const canScan = () => 'BarcodeDetector' in window;
+async function readBarcode(im) {
+  if (!canScan()) return '';
+  try {
+    const r = (await new BarcodeDetector().detect(im)).filter(x => x.rawValue);
+    const b = r.find(x => x.format !== 'qr_code') || r[0];
+    return b ? String(b.rawValue).trim().slice(0, 200) : '';
+  } catch (e) { return ''; }
+}
+function scanInto(im) {
+  const d = draft;
+  readBarcode(im).then(v => {
+    if (draft !== d || draftKind !== 'coupon') return;
+    if (!v) return toast('바코드를 찾지 못했습니다. 번호는 직접 넣을 수 있어요');
+    syncCp(); draft.code = v; couponModal(); toast('바코드 번호를 읽었습니다');
+  });
+}
 function viewCoupon() {
   const all = (S.coupons || []).filter(c => ui.who === 'all' || cpWho(c) === 'all' || cpWho(c) === ui.who), live = all.filter(c => !c.used), gone = all.filter(c => c.used), trash = ui.cpTab === 'trash';
   const list = trash ? gone.sort((a, b) => b.used - a.used) : live.sort((a, b) => (a.exp || '9999').localeCompare(b.exp || '9999') || a.name.localeCompare(b.name));
@@ -989,7 +1007,8 @@ function couponModal() {
     <div class="who in"><span class="sub">누구 쿠폰</span>${whoChips(cpWho(c), 'cp-who')}</div>
     <label>이름</label><input id="cpName" value="${esc(c.name)}" placeholder="예: 아메리카노 Tall">
     <div class="row"><div><label>사용처</label><input id="cpShop" value="${esc(c.shop)}" placeholder="예: 스타벅스"></div><div><label>유효기간</label><input type="date" id="cpExp" value="${esc(c.exp)}"></div></div>
-    <label>쿠폰 번호 (선택)</label><input id="cpCode" value="${esc(c.code)}" autocapitalize="off" autocomplete="off">
+    <label>쿠폰 번호 (선택)</label><div class="row"><input id="cpCode" value="${esc(c.code)}" autocapitalize="off" autocomplete="off">${canScan() && has ? '<button class="fit" data-act="cp-scan">바코드 읽기</button>' : ''}</div>
+    <div class="sub" style="margin-top:4px">${canScan() ? '사진을 넣으면 바코드 번호를 자동으로 읽어 옵니다.' : '이 기기는 바코드 자동 읽기를 지원하지 않아 번호를 직접 넣어야 합니다.'}</div>
     <label>메모 (선택)</label><input id="cpMemo" value="${esc(c.memo)}">
     <div class="row" style="margin-top:16px">${!isNew ? '<button class="danger fit" data-act="cp-del">삭제</button>' : ''}<button data-act="close">취소</button><button class="pri" data-act="cp-save">저장</button></div>`);
 }
@@ -1006,7 +1025,12 @@ const COUPON_ACT = {
   'cp-new': () => { draftImg = undefined; return openDraft('coupon', { id: uid() + uid(), who: memoWho(), name: '', shop: '', exp: '', code: '', memo: '', img: 0, used: 0, at: Date.now() }, couponModal); },
   'cp-edit': id => { draftImg = undefined; return openDraft('coupon', { ...cpById(id) }, couponModal); },
   'cp-who': id => { syncCp(); draft.who = id; couponModal(); return false; },
-  'cp-pick': () => { syncCp(); pickImage(d => { if (draftKind !== 'coupon') return; draftImg = d; couponModal(); }); return false; },
+  'cp-pick': () => { syncCp(); pickImage((d, im) => { if (draftKind !== 'coupon') return; draftImg = d; couponModal(); if (canScan()) scanInto(im); }); return false; },
+  'cp-scan': () => {
+    const src = draftImg === undefined ? cpSrc(draft) : draftImg;
+    if (!src) { toast('사진을 먼저 넣어 주세요'); return false; }
+    const im = new Image(); im.onload = () => scanInto(im); im.onerror = () => toast('사진을 읽지 못했습니다'); im.src = src; return false;
+  },
   'cp-unpick': () => { syncCp(); draftImg = ''; couponModal(); return false; },
   'cp-save': () => {
     syncCp();
