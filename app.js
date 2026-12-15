@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.10-28'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.16-1'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -1008,7 +1008,7 @@ function pickImage(cb, multi) {
   f.click();
 }
 // 그 날이 유효기간 마지막 날인 쿠폰 (지금 고른 사람 기준)
-const cpOn = (ds, who = ui.who) => (S.coupons || []).filter(c => !c.used && c.exp === ds && (who === 'all' || cpWho(c) === 'all' || cpWho(c) === who));
+const cpOn = (ds, who = ui.who) => (S.coupons || []).filter(c => !c.used && c.exp === ds);
 const cpRows = ds => cpOn(ds).map(c => `<div class="dl" data-act="cp-open" data-id="${c.id}"><div class="dlt">쿠폰</div><i style="background:var(--red)"></i><div class="dlb"><b>🎟️ ${esc(c.name)}</b><div class="sub">이 날까지 사용${c.shop ? ' · ' + esc(c.shop) : ''}</div></div></div>`).join('');
 const cpSoon = () => (S.coupons || []).filter(c => { const n = c.used ? null : cpLeft(c); return n !== null && n >= 0 && n <= 3; });
 const cpLeft = c => c.exp ? dayDiff(new Date(), parse(c.exp)) : null;
@@ -1040,16 +1040,15 @@ function scanInto(im) {
   });
 }
 function viewCoupon() {
-  const all = (S.coupons || []).filter(c => ui.who === 'all' || cpWho(c) === 'all' || cpWho(c) === ui.who), live = all.filter(c => !c.used), gone = all.filter(c => c.used), trash = ui.cpTab === 'trash';
+  const all = S.coupons || [], live = all.filter(c => !c.used), gone = all.filter(c => c.used), trash = ui.cpTab === 'trash';
   const list = trash ? gone.sort((a, b) => b.used - a.used) : live.sort((a, b) => (a.exp || '9999').localeCompare(b.exp || '9999') || a.name.localeCompare(b.name));
   const used = t => { const d = new Date(t); return `${d.getMonth() + 1}.${d.getDate()} 사용`; };
   return `${backBar('쿠폰함')}
-  <div class="who">${whoChips(ui.who, 'who')}</div>
   <div class="card"><div class="subtabs" style="margin:0 0 10px">${[['live', `사용 가능 ${live.length}`], ['trash', `휴지통 ${gone.length}`]].map(([k, n]) => `<button class="${(trash ? 'trash' : 'live') === k ? 'on' : ''}" data-act="cp-tab" data-id="${k}">${n}</button>`).join('')}</div>
     ${trash ? (gone.length ? '<button class="danger" style="width:100%;margin-bottom:10px" data-act="cp-empty">휴지통 비우기</button>' : '') : '<button class="pri" style="width:100%;margin-bottom:10px" data-act="cp-new">+ 쿠폰 추가</button>'}
     <div class="cps">${list.map(c => `<div class="cp ${trash ? 'used' : ''}">
       <div class="cpt" data-act="cp-open" data-id="${c.id}">${cpPic(c, '') || '🎟️'}</div>
-      <div class="cpb" data-act="cp-open" data-id="${c.id}"><b>${esc(c.name)}</b><div class="sub"><span class="tag">${cpWho(c) === 'all' ? '함께' : WHO[c.who]}</span> ${esc(c.shop || '')}</div><div>${trash ? `<span class="sub">${used(c.used)}</span>` : cpDday(c)}</div></div>
+      <div class="cpb" data-act="cp-open" data-id="${c.id}"><b>${esc(c.name)}</b><div class="sub">${esc(c.shop || '')}</div><div>${trash ? `<span class="sub">${used(c.used)}</span>` : cpDday(c)}</div></div>
       ${trash ? `<button class="fit" data-act="cp-back" data-id="${c.id}">되돌리기</button>` : `<button class="fit pri" data-act="cp-use" data-id="${c.id}">사용하기</button>`}</div>`).join('') || `<div class="sub" style="padding:14px 0;text-align:center">${trash ? '휴지통이 비어 있습니다' : '쿠폰이 없습니다. 기프티콘 사진을 넣어 두세요.'}</div>`}</div></div>`;
 }
 function couponModal() {
@@ -1057,7 +1056,6 @@ function couponModal() {
   modal(`<h2>${isNew ? '쿠폰 추가' : '쿠폰 수정'}</h2>
     <div class="cpimg">${has ? `<img ${draftImg === undefined ? `data-cp="${c.id}"` : ''} alt="쿠폰 사진" ${src ? `src="${src}"` : 'hidden'}>` : '<div class="sub">사진 없음</div>'}</div>
     <div class="row"><button data-act="cp-pick">📷 사진 ${has ? '바꾸기' : '넣기'}</button>${has ? '<button class="fit" data-act="cp-unpick">사진 빼기</button>' : ''}</div>
-    <div class="who in"><span class="sub">누구 쿠폰</span>${whoChips(cpWho(c), 'cp-who')}</div>
     <label>이름</label><input id="cpName" value="${esc(c.name)}" placeholder="예: 아메리카노 Tall">
     <div class="row"><div><label>사용처</label><input id="cpShop" value="${esc(c.shop)}" placeholder="예: 스타벅스"></div><div><label>유효기간</label><input type="date" id="cpExp" value="${esc(c.exp)}"></div></div>
     <label>쿠폰 번호 (선택)</label><div class="row"><input id="cpCode" value="${esc(c.code)}" autocapitalize="off" autocomplete="off">${canScan() && has ? '<button class="fit" data-act="cp-scan">바코드 읽기</button>' : ''}</div>
@@ -1227,7 +1225,7 @@ const BIN_ACT = {
   'bin-kill': (id, kind) => { if (!confirm('완전히 삭제할까요? 되돌릴 수 없습니다.')) return false; if (kind === 'note') S.notes = S.notes.filter(i => i.id !== id); else S.items = S.items.filter(i => i.id !== id); save(); },
   'bin-empty': kind => {
     if (!confirm('휴지통에 보이는 것을 모두 완전히 삭제할까요? 되돌릴 수 없습니다.')) return false;
-    if (kind === 'note') S.notes = S.notes.filter(x => !(x.del && whoOk(x))); else S.items = S.items.filter(x => !(x.del && whoOk(x)));
+    if (kind === 'note') S.notes = S.notes.filter(x => !(x.del && whoOk(x))); else S.items = S.items.filter(x => !x.del);
     save();
   },
 };
@@ -1440,20 +1438,19 @@ const NOTE_ACT = {
   'note-del': () => { const x = S.notes.find(n => n.id === draft.id); if (x) { x.del = Date.now(); save(); } closeModal(); toast(`휴지통으로 옮겼습니다 (${BIN_DAYS}일 보관)`); },
 };
 /* ===== 장보기 · 할 일 ===== */
-const liShown = () => (S.items || []).filter(x => !x.del && x.list === (ui.liTab === 'todo' ? 'todo' : 'shop') && (ui.who === 'all' || x.who === 'all' || x.who === ui.who));
+const liShown = () => (S.items || []).filter(x => !x.del && x.list === (ui.liTab === 'todo' ? 'todo' : 'shop'));
 function viewList() {
-  const todo = ui.liTab === 'todo', n = k => (S.items || []).filter(x => x.list === k && !x.done && !x.del && (ui.who === 'all' || x.who === 'all' || x.who === ui.who)).length;
+  const todo = ui.liTab === 'todo', n = k => (S.items || []).filter(x => x.list === k && !x.done && !x.del).length;
   // 적은 날짜별로 묶는다 (최근 날짜가 위)
   const groups = {};
   for (const x of liShown().sort((a, b) => a.at - b.at)) (groups[ymd(new Date(x.at || Date.now()))] = groups[ymd(new Date(x.at || Date.now()))] || []).push(x);
   const tds = ymd(new Date()), head = ds => { const d = parse(ds); return `${d.getMonth() + 1}. ${d.getDate()}. (${DOW[d.getDay()]})${ds === tds ? ' · 오늘' : ''}`; };
-  const row = x => `<div class="li ${x.done ? 'done' : ''} ${ui.fx === x.id ? 'fx-new' : ''}"><input type="checkbox" class="fit" data-ch="li-done" data-id="${x.id}" ${x.done ? 'checked' : ''} aria-label="완료"><span class="grow" data-act="li-edit" data-id="${x.id}">${esc(x.text)}</span><span class="tag fit">${x.who === 'all' ? '함께' : WHO[x.who]}</span><button class="ghost fit libin" data-act="li-bin" data-id="${x.id}" aria-label="지우기" title="지우기">🗑️</button></div>`;
+  const row = x => `<div class="li ${x.done ? 'done' : ''} ${ui.fx === x.id ? 'fx-new' : ''}"><input type="checkbox" class="fit" data-ch="li-done" data-id="${x.id}" ${x.done ? 'checked' : ''} aria-label="완료"><span class="grow" data-act="li-edit" data-id="${x.id}">${esc(x.text)}</span><button class="ghost fit libin" data-act="li-bin" data-id="${x.id}" aria-label="지우기" title="지우기">🗑️</button></div>`;
   const body = Object.keys(groups).sort().reverse().map(ds => `<h3 class="lih">${head(ds)}</h3><div class="lis">${groups[ds].map(row).join('')}</div>`).join('');
-  const trash = ui.liTab === 'bin', gone = (S.items || []).filter(x => x.del && whoOk(x)).sort((a, b) => b.del - a.del);
+  const trash = ui.liTab === 'bin', gone = (S.items || []).filter(x => x.del).sort((a, b) => b.del - a.del);
   return `${backBar('장보기 · 할 일')}
-  <div class="who">${whoChips(ui.who, 'who')}</div>
   <div class="card"><div class="subtabs" style="margin:0 0 10px">${[['shop', `🛒 장보기 ${n('shop') || ''}`], ['todo', `✅ 할 일 ${n('todo') || ''}`], ['bin', `🗑️ 휴지통 ${gone.length || ''}`]].map(([k, t]) => `<button class="${(trash ? 'bin' : todo ? 'todo' : 'shop') === k ? 'on' : ''}" data-act="li-tab" data-id="${k}">${t}</button>`).join('')}</div>
-    ${trash ? `<div class="lis">${gone.map(x => binRow(x, 'item', x.text, (x.list === 'todo' ? '할 일' : '장보기') + ' · ' + (x.who === 'all' ? '함께' : WHO[x.who]))).join('') || '<div class="sub" style="padding:14px 0;text-align:center">휴지통이 비어 있습니다</div>'}</div>${gone.length ? binFoot('item') : ''}</div>` : `<div class="row"><input id="liText" maxlength="200" enterkeyhint="done" placeholder="${todo ? '할 일을 적고 추가' : '살 것을 적고 추가 (예: 우유 2개)'}"><button class="fit pri" data-act="li-add">추가</button></div>
+    ${trash ? `<div class="lis">${gone.map(x => binRow(x, 'item', x.text, x.list === 'todo' ? '할 일' : '장보기')).join('') || '<div class="sub" style="padding:14px 0;text-align:center">휴지통이 비어 있습니다</div>'}</div>${gone.length ? binFoot('item') : ''}</div>` : `<div class="row"><input id="liText" maxlength="200" enterkeyhint="done" placeholder="${todo ? '할 일을 적고 추가' : '살 것을 적고 추가 (예: 우유 2개)'}"><button class="fit pri" data-act="li-add">추가</button></div>
     ${body || `<div class="sub" style="padding:14px 0;text-align:center">${todo ? '할 일이 없습니다' : '살 것이 없습니다'}</div>`}</div>`}`;
 }
 const LIST_ACT = {
@@ -1462,14 +1459,13 @@ const LIST_ACT = {
     const el = $('#liText'), text = el.value.trim();
     if (!text) { el.focus(); return false; }
     const nid = uid() + uid(); ui.fx = nid;
-    (S.items = S.items || []).push({ id: nid, list: ui.liTab === 'todo' ? 'todo' : 'shop', who: ui.who, text, done: 0, at: Date.now() });
+    (S.items = S.items || []).push({ id: nid, list: ui.liTab === 'todo' ? 'todo' : 'shop', who: 'all', text, done: 0, at: Date.now() });
     save(); render(); $('#liText').focus(); return false;
   },
   'li-edit': id => {
     const x = (S.items || []).find(i => i.id === id); if (!x) return false;
     draft = { ...x }; draftKind = 'item';
     modal(`<h2>${x.list === 'todo' ? '할 일' : '장보기'} 수정</h2><input id="liEdit" maxlength="200" value="${esc(x.text)}">
-      <div class="who in"><span class="sub">누구 것</span>${whoChips(x.who, 'li-who')}</div>
       <div class="row" style="margin-top:16px"><button class="danger fit" data-act="li-del">삭제</button><button data-act="close">취소</button><button class="pri" data-act="li-save">저장</button></div>`);
     return false;
   },
@@ -1512,7 +1508,7 @@ const COUPON_ACT = {
   'cp-del': () => { if (!confirm(`'${draft.name}' 쿠폰을 완전히 삭제할까요? 되돌릴 수 없습니다.`)) return false; cpRemove([draft.id]); closeModal(); },
   'cp-open': id => {
     const c = cpById(id); if (!c) return false;
-    modal(`<h2>${esc(c.name)}</h2><div class="sub"><span class="tag">${cpWho(c) === 'all' ? '함께' : WHO[c.who]}</span> ${esc(c.shop || '')}${c.shop ? ' · ' : ''}${c.used ? '사용한 쿠폰' : cpDday(c)}</div>
+    modal(`<h2>${esc(c.name)}</h2><div class="sub">${esc(c.shop || '')}${c.shop ? ' · ' : ''}${c.used ? '사용한 쿠폰' : cpDday(c)}</div>
       ${c.img ? `<div class="cpimg big">${cpPic(c, '')}</div>` : ''}
       ${c.code ? `<div class="cpcode">${esc(c.code)}</div>` : ''}${c.memo ? `<div style="margin-top:8px">${esc(c.memo)}</div>` : ''}
       <div class="row" style="margin-top:16px"><button data-act="close">닫기</button><button data-act="cp-edit" data-id="${c.id}">수정</button>${c.used ? `<button class="pri" data-act="cp-back" data-id="${c.id}">되돌리기</button>` : `<button class="pri" data-act="cp-use" data-id="${c.id}">사용하기</button>`}</div>`);
