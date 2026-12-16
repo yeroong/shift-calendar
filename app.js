@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.16-2'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.16-3'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -295,12 +295,14 @@ function render() {
   app.innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, menu: viewMenu, set: viewSet, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote, dday: viewDday, fridge: viewFridge })[ui.tab]();
   app.classList.remove('fx-r', 'fx-l', 'fx-up', 'fx-fade');
   if (fx && seen.ready) { void app.offsetWidth; app.classList.add(fx); }
+  if (fx && fx !== 'fx-fade' && seen.ready) fxEnter();
+  tabMark();
   seen.ready = true; ui.fx = null;
   const pg = $('#pager'); if (pg) { pg.style.transition = 'none'; pg.style.height = $('#grid').offsetHeight + 'px'; }
   const mp = $('#mpager'); if (mp) { mp.style.transition = 'none'; mp.style.height = $('#mtrack').children[1].offsetHeight + 'px'; }
   fitDayList();
   const d = $('#dlg');
-  if (ui.sheet && ui.tab === 'cal' && !ui.edit) { modal(dayPanel(curCal()) + '<button style="width:100%;margin-top:10px" data-act="close">닫기</button>'); modalKind = 'sheet'; d.classList.add('sheet'); }
+  if (ui.sheet && ui.tab === 'cal' && !ui.edit) { modal('<div class="shh" aria-hidden="true"><i></i></div>' + dayPanel(curCal()) + '<button style="width:100%;margin-top:10px" data-act="close">닫기</button>'); modalKind = 'sheet'; d.classList.add('sheet'); }
   else if (modalKind === 'sheet') { ui.sheet = false; closeModal(); }
 }
 // 접힌 달력 아래 목록이 화면 나머지를 채우고 그 안에서만 스크롤되게 한다
@@ -1313,7 +1315,12 @@ const FRIDGE_ACT = {
     if (i >= 0) S.fridge[i] = x; else { S.fridge.push(x); ui.fx = x.id; }
     save(); closeModal();
   },
-  'fr-out': () => { S.fridge = (S.fridge || []).filter(n => n.id !== draft.id); save(); closeModal(); toast('냉장고에서 꺼냈어요'); },
+  'fr-out': () => {
+    const id = draft.id, go = () => { S.fridge = (S.fridge || []).filter(n => n.id !== id); save(); toast('냉장고에서 꺼냈어요'); render(); };
+    closeModal(); const el = document.querySelector('.fri[data-id="' + id + '"]');
+    if (!el || calm()) { go(); return false; }
+    el.classList.add('fx-eat'); setTimeout(go, 280); return false;
+  },
 };
 // 꾹 눌러서 끌면 다른 칸으로 옮긴다
 let frDrag = null;
@@ -1451,7 +1458,7 @@ function viewList() {
   const todo = ui.liTab === 'todo', n = k => (S.items || []).filter(x => x.list === k && !x.done && !x.del).length;
   // 적은 날짜별로 묶는다 (최근 날짜가 위)
   const groups = {};
-  for (const x of liShown().sort((a, b) => a.at - b.at)) (groups[ymd(new Date(x.at || Date.now()))] = groups[ymd(new Date(x.at || Date.now()))] || []).push(x);
+  for (const x of liShown().sort((a, b) => (!!a.done - !!b.done) || a.at - b.at)) (groups[ymd(new Date(x.at || Date.now()))] = groups[ymd(new Date(x.at || Date.now()))] || []).push(x);
   const tds = ymd(new Date()), head = ds => { const d = parse(ds); return `${d.getMonth() + 1}. ${d.getDate()}. (${DOW[d.getDay()]})${ds === tds ? ' · 오늘' : ''}`; };
   const row = x => `<div class="li ${x.done ? 'done' : ''} ${ui.fx === x.id ? 'fx-new' : ''}"><input type="checkbox" class="fit" data-ch="li-done" data-id="${x.id}" ${x.done ? 'checked' : ''} aria-label="완료"><span class="grow" data-act="li-edit" data-id="${x.id}">${esc(x.text)}</span><button class="ghost fit libin" data-act="li-bin" data-id="${x.id}" aria-label="지우기" title="지우기">🗑️</button></div>`;
   const body = Object.keys(groups).sort().reverse().map(ds => `<h3 class="lih">${head(ds)}</h3><div class="lis">${groups[ds].map(row).join('')}</div>`).join('');
@@ -1677,7 +1684,7 @@ const ACT = {
   'leave-del': id => { S.leaveTypes = S.leaveTypes.filter(x => x.id !== id); save(); },
   'ot-add': () => { const name = $('#otName').value.trim(); if (!name) return toast('이름을 입력하세요'); S.otTypes.push({ id: uid(), name, rate: 1.5 }); save(); },
   'ot-del': id => { S.otTypes = S.otTypes.filter(x => x.id !== id); save(); },
-  close: () => { if (modalKind === 'sheet') ui.sheet = false; closeModal(); },
+  close: () => { if (modalKind === 'sheet' && $('#dlg').open && !calm()) { sheetOut(0); return false; } if (modalKind === 'sheet') ui.sheet = false; closeModal(); },
   // 알람
   'alarm-new': () => openDraft('alarm', { id: uid(), time: '06:00', on: true, shiftIds: [], dows: [0, 1, 2, 3, 4, 5, 6], cond: 'and', day: 0, memo: '' }, alarmModal),
   'alarm-edit': id => openDraft('alarm', JSON.parse(JSON.stringify(S.alarms.find(a => a.id === id))), alarmModal),
@@ -1741,7 +1748,11 @@ const CH = {
   ot: el => { const d = dayData(); d.ot = d.ot || {}; const v = Math.max(0, +el.value || 0); if (v) d.ot[el.dataset.id] = v; else delete d.ot[el.dataset.id]; cleanDay(); save(); },
   monthMemo: el => { const k = `${ui.y}-${pad(ui.m + 1)}`; if (el.value.trim()) S.monthMemo[k] = el.value; else delete S.monthMemo[k]; save(); return false; },
   todo: el => { const m = S.memos.find(x => x.id === el.dataset.id); m.done = m.done || {}; if (el.checked) m.done[el.dataset.x] = true; else delete m.done[el.dataset.x]; save(); },
-  'li-done': el => { const x = (S.items || []).find(i => i.id === el.dataset.id); if (x) { x.done = el.checked ? Date.now() : 0; ui.fx = x.id; save(); } },
+  'li-done': el => {
+    const id = el.dataset.id, row = el.closest('.li'), go = () => { const x = (S.items || []).find(i => i.id === id); if (x) { x.done = el.checked ? Date.now() : 0; ui.fx = x.id; save(); } };
+    if (!el.checked || !row || calm()) { go(); return; }
+    row.classList.add('fx-done'); setTimeout(() => { go(); render(); }, 520); return false;
+  },
   'alarm-on': el => { S.alarms.find(a => a.id === el.dataset.id).on = el.checked; save(); },
   'memo-rep': el => { syncMemo(); draft.repeat.kind = el.value; memoModal(); return false; },
   set: el => {
@@ -1755,6 +1766,7 @@ const CH = {
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
+  if (swNo) return; // 밀어서 지우거나 창을 끌어내린 직후의 탭은 무시
   if (swallow && el.closest('#pager, #mpager, #daylist, .handle, .fhome')) return; // 끌어서 넘긴 직후의 탭은 무시
   if (ACT[el.dataset.act](el.dataset.id, el.dataset.x) !== false) render();
 });
@@ -1766,9 +1778,83 @@ document.addEventListener('change', e => {
   if (CH[el.dataset.ch](el) !== false) render();
 });
 $('#dlg').addEventListener('cancel', () => { if (modalKind === 'sheet') ui.sheet = false; draft = null; modalKind = ''; });
-$('#dlg').addEventListener('click', e => { if (e.target.id === 'dlg') { ACT.close(); render(); } });
+$('#dlg').addEventListener('click', e => { if (e.target.id === 'dlg' && ACT.close() !== false) render(); });
 // 달력을 좌우로 끌면 옆 달로, 위아래로 끌면 접히고 펴진다. 손가락을 그대로 따라온다
 let drag = null, swallow = false;
+/* ===== 모션 도우미 ===== */
+const calm = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
+let swNo = false; const swHold = () => { swNo = true; setTimeout(() => { swNo = false; }, 350); };
+// 아래 탭: 고른 탭 뒤로 표시가 미끄러져 온다
+function tabMark() { const bs = [...document.querySelectorAll('#tabs button')], i = bs.findIndex(b => b.classList.contains('on')), t = $('#tabs'); t.style.setProperty('--tn', bs.length); if (i >= 0) t.style.setProperty('--ti', i); }
+// 날짜 창: 아래로 내려가며 닫힌다
+function sheetOut(from) {
+  const d = $('#dlg'); if (!d.open || d.dataset.out) return;
+  d.dataset.out = '1'; d.style.transform = '';
+  const a = d.animate([{ transform: 'translateY(' + (from || 0) + 'px)' }, { transform: 'translateY(105%)' }], { duration: 190, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' });
+  let done = false; const end = a.onfinish = a.oncancel = () => { if (done) return; done = true; delete d.dataset.out; ui.sheet = false; closeModal(); a.cancel(); d.style.animation = ''; d.style.transition = ''; d.style.transform = ''; render(); };
+  setTimeout(end, 260); // 화면이 가려져 움직임이 멈춰도 창은 닫히게
+}
+// 손잡이를 잡고 아래로 끌면 창이 따라 내려오고, 충분히 내리면 닫힌다
+let shDrag = null;
+document.addEventListener('pointerdown', e => { if (e.target.closest('.shh') && modalKind === 'sheet') shDrag = { y: e.clientY, t: performance.now(), dy: 0 }; });
+document.addEventListener('pointermove', e => { if (!shDrag) return; shDrag.dy = Math.max(0, e.clientY - shDrag.y); const d = $('#dlg'); d.style.animation = 'none'; d.style.transition = 'none'; d.style.transform = 'translateY(' + shDrag.dy + 'px)'; });
+function shEnd(e) {
+  if (!shDrag) return; const g = shDrag, d = $('#dlg'); shDrag = null; if (!g.dy) return;
+  swHold();
+  if (e.type === 'pointerup' && (g.dy > 90 || g.dy / Math.max(1, performance.now() - g.t) > 0.5)) { d.style.transition = ''; sheetOut(g.dy); return; }
+  d.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1)'; d.style.transform = ''; setTimeout(() => { d.style.transition = ''; d.style.animation = ''; }, 240);
+}
+document.addEventListener('pointerup', shEnd); document.addEventListener('pointercancel', shEnd);
+// 화면에 들어올 때: 디데이 숫자가 올라가고, 기념일 당일이면 꽃가루
+let fxParty = '';
+function fxEnter() {
+  if (calm() || (ui.tab !== 'now' && ui.tab !== 'dday')) return;
+  document.querySelectorAll('#app .ddn, #app .dds b').forEach(el => {
+    const txt = el.textContent, m = txt.match(/\d[\d,]*/); if (!m) return; const n = +m[0].replace(/,/g, ''); if (!(n > 1)) return;
+    const t0 = performance.now(), step = t => { if (!el.isConnected) return; const p = Math.min(1, (t - t0) / 650), v = Math.round(n * (1 - Math.pow(1 - p, 3))); el.textContent = txt.replace(m[0], v.toLocaleString()); if (p < 1) requestAnimationFrame(step); else el.textContent = txt; };
+    requestAnimationFrame(step);
+  });
+  const tds = ymd(new Date()), hit = (S.ddays || []).some(x => x.kind === 'up' ? x.date < tds && x.date.slice(5) === tds.slice(5) : x.kind === 'once' ? x.date === tds : ddNext(x) === tds);
+  if (hit && fxParty !== tds) { fxParty = tds; confetti(); }
+}
+function confetti() {
+  const box = document.createElement('div'); box.className = 'cft'; document.body.appendChild(box);
+  const cs = ['#f06595', '#fcc419', '#4dabf7', '#51cf66', '#b197fc'];
+  for (let i = 0; i < 36; i++) {
+    const p = document.createElement('i'), x = Math.random() * 100, dx = (Math.random() - .5) * 120, r = Math.random() * 720 - 360;
+    p.style.cssText = 'left:' + x + '%;background:' + cs[i % 5] + ';border-radius:' + (i % 3 ? '2px' : '50%'); box.appendChild(p);
+    p.animate([{ transform: 'translate(0,-20px) rotate(0)', opacity: 1 }, { transform: 'translate(' + dx + 'px,' + (innerHeight * (.55 + Math.random() * .4)) + 'px) rotate(' + r + 'deg)', opacity: 0 }], { duration: 1500 + Math.random() * 900, delay: Math.random() * 350, easing: 'cubic-bezier(.2,.6,.4,1)', fill: 'both' });
+  }
+  setTimeout(() => box.remove(), 3000);
+}
+// 목록의 줄을 왼쪽으로 밀어서 지운다 (장보기·할 일, 메모장, 디데이)
+const SWIPE = {
+  li: id => { const x = (S.items || []).find(i => i.id === id); if (x) { x.del = Date.now(); save(); } return true; },
+  nt: id => { const x = (S.notes || []).find(n => n.id === id); if (x) { x.del = Date.now(); save(); toast('휴지통으로 옮겼습니다 (' + BIN_DAYS + '일 보관)'); } return true; },
+  ddr: id => { S.ddays = (S.ddays || []).filter(n => n.id !== id); save(); },
+};
+let sw = null;
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button) return;
+  const el = e.target.closest('#app .li:not(.bin), #app .nt, #app .ddr'); if (!el || e.target.closest('input')) return;
+  const kind = el.classList.contains('li') ? 'li' : el.classList.contains('nt') ? 'nt' : 'ddr', idEl = el.dataset.id ? el : el.querySelector('[data-id]');
+  if (idEl) sw = { el, kind, id: idEl.dataset.id, x: e.clientX, y: e.clientY, t: performance.now(), dx: 0, on: false };
+});
+document.addEventListener('pointermove', e => {
+  if (!sw) return; const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+  if (!sw.on) { if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return; if (Math.abs(dy) > Math.abs(dx) || dx > 0) { sw = null; return; } sw.on = true; sw.el.classList.add('swp'); }
+  sw.dx = Math.min(0, dx); sw.el.style.transition = 'none'; sw.el.style.transform = 'translateX(' + sw.dx + 'px)'; sw.el.classList.toggle('swp-go', sw.dx < -90);
+});
+function swEnd(e) {
+  if (!sw) return; const g = sw, el = g.el; sw = null; if (!g.on) return;
+  swHold();
+  const back = () => { el.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1)'; el.style.transform = ''; setTimeout(() => { el.style.transition = ''; el.classList.remove('swp', 'swp-go'); }, 240); };
+  const fast = -g.dx / Math.max(1, performance.now() - g.t) > 0.6 && g.dx < -40;
+  if (e.type !== 'pointerup' || !(g.dx < -90 || fast)) { back(); return; }
+  el.style.transition = 'transform .16s ease-in'; el.style.transform = 'translateX(-110%)';
+  setTimeout(() => { if (g.kind === 'ddr' && !confirm('이 디데이를 삭제할까요?')) { back(); return; } fxOut(el, () => SWIPE[g.kind](g.id)); }, calm() ? 0 : 170);
+}
+document.addEventListener('pointerup', swEnd); document.addEventListener('pointercancel', swEnd);
 document.addEventListener('pointerdown', e => {
   if (ui.tab === 'menu' && !sliding && e.target.closest('#mpager') && !(e.pointerType === 'mouse' && e.button)) { drag = { x: e.clientX, y: e.clientY, t: performance.now(), w: $('#mpager').clientWidth, h: true, menu: true, mode: '', dx: 0 }; return; }
   if (ui.tab !== 'cal' || sliding || folding || (e.pointerType === 'mouse' && e.button)) return;
