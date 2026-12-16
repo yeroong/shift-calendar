@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.16-1'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.16-2'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -54,12 +54,12 @@ function defaults() {
       T('B', '비번', '비', '#e5484d', '00:00', '00:00', 0, true), T('O', '휴무', '휴', '#e5484d', '00:00', '00:00', 0, true),
     ],
     calendars: WHOS.map(newCal), // 태원, 예린 각자의 근무표
-    uiVer: 1,
+    uiVer: 2,
     days: { tw: {}, yr: {} }, // 사람별 · 날짜별: { ot:{종류:시간}, leave:근태id, sticker, extra:[{id,name,amount}] }
     memos: [],       // { id,who(tw|yr|all),date,text,color,url,todo,done:{날짜:true},label,allDay,start,end,alarm,repeat:{kind,ids,dows} }
     monthMemo: {},   // 'YYYY-MM' -> 글
     alarms: [],      // { id,time,on,shiftIds,dows,cond,day,memo }
-    leaveTypes: [{ id: 'L1', name: '연차', days: 1, paid: true }, { id: 'L2', name: '반차', days: 0.5, paid: true }, { id: 'L3', name: '병가', days: 0, paid: false }],
+    leaveTypes: [{ id: 'L1', name: '연차', days: 1, paid: true }, { id: 'L2', name: '반차', days: 0.5, paid: true }, { id: 'L4', name: '반반차', days: 0.25, paid: true }, { id: 'L3', name: '병가', days: 0, paid: false }],
     otTypes: [{ id: 'ot1', name: '오버타임 1', rate: 1.5 }, { id: 'ot2', name: '오버타임 2', rate: 2 }],
     items: [],       // 장보기·할 일: { id,list(shop|todo),who,text,done(끝낸 때, 아니면 0),at }
     meals: [],       // 함께 먹은 것: { id,date,text(한 줄 메모),img(사진 판 번호, 없으면 0),at }
@@ -97,14 +97,20 @@ function load() {
       s.calendars = WHOS.map(id => s.calendars.find(c => c.id === id) || newCal(id));
       s.days = { tw: (s.days || {}).tw || {}, yr: (s.days || {}).yr || {} };
       for (const m of s.memos || []) if (!WHO[m.who] && m.who !== 'all') m.who = 'yr';
-      { // 근무는 태원 근무 하나만 쓴다: 예린 쪽에 들어가 있던 근무·근태를 태원 쪽으로 옮긴다
-        const [a, b] = s.calendars, has = c => !!(c.pattern || (c.pushes || []).length || Object.keys(c.overrides || {}).length);
-        if (has(b)) { if (!has(a)) Object.assign(a, { pattern: b.pattern, pushes: b.pushes, overrides: b.overrides }); Object.assign(b, { pattern: null, pushes: [], overrides: {} }); }
-        if (Object.keys(s.days.yr).length) { s.days.tw = { ...s.days.yr, ...s.days.tw }; s.days.yr = {}; }
+      if ((s.uiVer || 0) < 2) { // 근태 종류에 반반차(0.25일)를 한 번 넣어 준다
+        if (Array.isArray(s.leaveTypes) && !s.leaveTypes.some(x => x.id === 'L4' || x.name === '반반차')) { const i = s.leaveTypes.findIndex(x => x.id === 'L2'); s.leaveTypes.splice(i < 0 ? s.leaveTypes.length : i + 1, 0, { id: 'L4', name: '반반차', days: 0.25, paid: true }); }
+        s.uiVer = 2;
       }
-      return { ...d, ...s, settings: { ...d.settings, ...s.settings } }; }
+      return yrSetup({ ...d, ...s, settings: { ...d.settings, ...s.settings } }); }
   } catch (e) { /* 손상된 데이터는 기본값으로 */ }
-  return defaults();
+  return yrSetup(defaults());
+}
+// 예린 근무: 월~금 주간(08:30~17:30), 토·일 휴무. '함께'와 '태원' 화면은 태원 근무, '예린' 화면에서만 이 근무가 보인다
+function yrSetup(s) {
+  if (!s.types.some(t => t.id === 'Y')) s.types.push({ id: 'Y', name: '주간', short: '주', color: '#0ea5e9', start: '08:30', end: '17:30', breakMin: 60, off: false, plain: false, hidden: false, wage: '', allow: '', daily: '' });
+  const c = s.calendars.find(x => x.id === 'yr'), off = (s.types.find(t => t.id === 'O') || s.types.find(t => t.off) || {}).id || null;
+  if (c && !(c.pattern && c.pattern.seq && c.pattern.seq.length)) c.pattern = { seq: ['Y', 'Y', 'Y', 'Y', 'Y', off, off], start: '2020-01-06', startIndex: 0 }; // 2020-01-06 은 월요일
+  return s;
 }
 function store() { localStorage.setItem(KEY, JSON.stringify(S)); }
 function save() { store(); if (SY) { track(); schedulePush(); flushImgs(); } }
@@ -116,12 +122,12 @@ let draft = null, draftKind = '', modalKind = '';
 const typeById = id => S.types.find(t => t.id === id);
 const calOf = id => S.calendars.find(c => c.id === id) || S.calendars[0];
 const mine = () => S.settings.mine || 'yr';              // 이 폰을 쓰는 사람
-const edId = () => 'tw';                                 // 근무는 태원 근무 하나만 쓴다
+const edId = () => ui.who === 'yr' ? 'yr' : 'tw';                                 // 근무는 태원 근무 하나만 쓴다
 const memoWho = () => ui.who !== 'all' ? ui.who : mine(); // 새 메모의 기본 주인
 const curCal = () => calOf(edId());
 const me = () => calOf('tw');
 const D = id => S.days[id] || (S.days[id] = {});
-const viewIds = () => ['tw'];
+const viewIds = () => [edId()];
 
 /* ===== 근무 계산 ===== */
 function patternShift(cal, ds) {
@@ -138,7 +144,9 @@ function patternShift(cal, ds) {
   return p.seq[(n + (p.startIndex || 0)) % p.seq.length] || null;
 }
 // 우선순위: 날짜별 직접 지정 > 미루기 구간(근무 없음) > 패턴
-const shiftOf = (cal, ds) => ds in cal.overrides ? (cal.overrides[ds] || null) : patternShift(cal, ds);
+const offId = () => (S.types.find(t => t.id === 'O') || S.types.find(t => t.off) || {}).id || null;
+// 예린 근무는 평일 공휴일을 쉬는 날로 본다
+const shiftOf = (cal, ds) => ds in cal.overrides ? (cal.overrides[ds] || null) : cal.id === 'yr' && patternShift(cal, ds) === 'Y' && holidayName(parse(ds)) ? offId() : patternShift(cal, ds);
 // 근무 1회의 실근무 분, 야간(22~06시) 분
 function typeMinutes(t) {
   if (!t || t.off) return { work: 0, night: 0 };
