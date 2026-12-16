@@ -453,3 +453,15 @@ dialog.sheet{overscroll-behavior:contain}
 .swp::after{content:'지우기';position:absolute;left:100%;top:0;bottom:0;width:100vw;display:flex;align-items:center;padding-left:16px;background:color-mix(in srgb,var(--red) 55%,var(--card));color:#fff;font-size:calc(13px*var(--ts))}
 .swp.swp-go::after{background:var(--red)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after,dialog::backdrop{animation:none!important;transition:none!important}}
+
+/* ===== 모션 3 ===== */
+#edge{position:fixed;left:0;top:60px;bottom:70px;width:18px;z-index:4;touch-action:none}
+#edge[hidden]{display:none}
+.okp{position:fixed;left:50%;top:45%;z-index:60;width:76px;height:76px;border-radius:50%;background:color-mix(in srgb,var(--fg) 82%,transparent);color:var(--card);font-size:38px;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.selring{position:fixed;z-index:3;border:2px solid var(--pri);pointer-events:none;box-sizing:border-box}
+.cell.selmv{border-color:transparent!important;outline-color:transparent!important}
+@keyframes fxStamp{from{opacity:0;transform:translateY(-50%) rotate(-12deg) scale(2.8)}}
+.cp.fx-stamp{position:relative}
+.cp.fx-stamp::after{content:'사용 완료';position:absolute;right:16%;top:50%;padding:3px 10px;border:2.5px solid var(--red);color:var(--red);border-radius:8px;font-weight:700;background:color-mix(in srgb,var(--card) 82%,transparent);transform:translateY(-50%) rotate(-12deg);animation:fxStamp .34s cubic-bezier(.3,1.5,.5,1) both}
+#app .li:not(.bin){user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.li.drg{position:relative;z-index:2;background:var(--card);border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.2);transition:none}

@@ -1,7 +1,7 @@
 'use strict';
 /* ===== 공통 도구 ===== */
 const KEY = 'shiftcal.v2';
-const VER = '12.16-3'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
+const VER = '12.16-4'; // 올릴 때마다 바꾼다: 폰에 새 버전이 떴는지 메뉴에서 확인하는 용도
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -292,11 +292,12 @@ function render() {
   const app = $('#app'), key = [ui.who, ui.liTab, ui.cpTab, ui.ntTab, ui.mlTab, ui.mlScope].join('|'), sub = t => SUBS.includes(t);
   const fx = ui.tab !== seen.tab ? (sub(ui.tab) && !sub(seen.tab) ? 'fx-r' : sub(seen.tab) && ui.tab === 'cal' ? 'fx-l' : 'fx-up') : key !== seen.key && ui.tab !== 'cal' ? 'fx-fade' : '';
   seen.tab = ui.tab; seen.key = key;
+  const pv = fxSnap();
   app.innerHTML = ({ cal: viewCal, now: viewNow, alarm: viewAlarm, menu: viewMenu, set: viewSet, memos: viewMemos, coupon: viewCoupon, list: viewList, note: viewNote, dday: viewDday, fridge: viewFridge })[ui.tab]();
   app.classList.remove('fx-r', 'fx-l', 'fx-up', 'fx-fade');
   if (fx && seen.ready) { void app.offsetWidth; app.classList.add(fx); }
   if (fx && fx !== 'fx-fade' && seen.ready) fxEnter();
-  tabMark();
+  tabMark(); fxCal(pv);
   seen.ready = true; ui.fx = null;
   const pg = $('#pager'); if (pg) { pg.style.transition = 'none'; pg.style.height = $('#grid').offsetHeight + 'px'; }
   const mp = $('#mpager'); if (mp) { mp.style.transition = 'none'; mp.style.height = $('#mtrack').children[1].offsetHeight + 'px'; }
@@ -1529,7 +1530,7 @@ const COUPON_ACT = {
       <div class="row" style="margin-top:16px"><button data-act="close">닫기</button><button data-act="cp-edit" data-id="${c.id}">수정</button>${c.used ? `<button class="pri" data-act="cp-back" data-id="${c.id}">되돌리기</button>` : `<button class="pri" data-act="cp-use" data-id="${c.id}">사용하기</button>`}</div>`);
     return false;
   },
-  'cp-use': id => { const c = cpById(id); if (!c) return false; if ($('#dlg').open) closeModal(); const el = document.querySelector(`#app .cp [data-act="cp-use"][data-id="${id}"]`); fxOut(el && el.closest('.cp'), () => { c.used = Date.now(); save(); toast('사용 처리해 휴지통으로 옮겼습니다'); }); return false; },
+  'cp-use': id => { const c = cpById(id); if (!c) return false; if ($('#dlg').open) closeModal(); const el = document.querySelector(`#app .cp [data-act="cp-use"][data-id="${id}"]`); const row = el && el.closest('.cp'), go = () => fxOut(row, () => { c.used = Date.now(); save(); toast('사용 처리해 휴지통으로 옮겼습니다'); }); if (row && !calm()) { row.classList.add('fx-stamp'); setTimeout(go, 640); } else go(); return false; },
   'cp-back': id => { const c = cpById(id); if (!c) return false; if ($('#dlg').open) closeModal(); const el = document.querySelector(`#app .cp [data-act="cp-back"][data-id="${id}"]`); fxOut(el && el.closest('.cp'), () => { c.used = 0; save(); toast('사용 가능으로 되돌렸습니다'); }); return false; },
   'cp-empty': () => {
     const ids = (S.coupons || []).filter(c => c.used).map(c => c.id);
@@ -1749,7 +1750,7 @@ const CH = {
   monthMemo: el => { const k = `${ui.y}-${pad(ui.m + 1)}`; if (el.value.trim()) S.monthMemo[k] = el.value; else delete S.monthMemo[k]; save(); return false; },
   todo: el => { const m = S.memos.find(x => x.id === el.dataset.id); m.done = m.done || {}; if (el.checked) m.done[el.dataset.x] = true; else delete m.done[el.dataset.x]; save(); },
   'li-done': el => {
-    const id = el.dataset.id, row = el.closest('.li'), go = () => { const x = (S.items || []).find(i => i.id === id); if (x) { x.done = el.checked ? Date.now() : 0; ui.fx = x.id; save(); } };
+    buzz(8); const id = el.dataset.id, row = el.closest('.li'), go = () => { const x = (S.items || []).find(i => i.id === id); if (x) { x.done = el.checked ? Date.now() : 0; ui.fx = x.id; save(); } };
     if (!el.checked || !row || calm()) { go(); return; }
     row.classList.add('fx-done'); setTimeout(() => { go(); render(); }, 520); return false;
   },
@@ -1768,7 +1769,9 @@ document.addEventListener('click', e => {
   if (!el) return;
   if (swNo) return; // 밀어서 지우거나 창을 끌어내린 직후의 탭은 무시
   if (swallow && el.closest('#pager, #mpager, #daylist, .handle, .fhome')) return; // 끌어서 넘긴 직후의 탭은 무시
-  if (ACT[el.dataset.act](el.dataset.id, el.dataset.x) !== false) render();
+  const act = el.dataset.act, was = $('#dlg').open; if (/-(save|del|use|out|bin|add)$/.test(act)) buzz(8);
+  const res = ACT[act](el.dataset.id, el.dataset.x); if (/-save$/.test(act) && was && !$('#dlg').open) okPop();
+  if (res !== false) render();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.id === 'liText') { e.preventDefault(); ACT['li-add'](); } });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.id === 'mlText') { e.preventDefault(); ACT['meal-add'](); } });
@@ -1785,7 +1788,86 @@ let drag = null, swallow = false;
 const calm = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 let swNo = false; const swHold = () => { swNo = true; setTimeout(() => { swNo = false; }, 350); };
 // 아래 탭: 고른 탭 뒤로 표시가 미끄러져 온다
-function tabMark() { const bs = [...document.querySelectorAll('#tabs button')], i = bs.findIndex(b => b.classList.contains('on')), t = $('#tabs'); t.style.setProperty('--tn', bs.length); if (i >= 0) t.style.setProperty('--ti', i); }
+function tabMark() { edgeEl().hidden = !SUBS.includes(ui.tab); const bs = [...document.querySelectorAll('#tabs button')], i = bs.findIndex(b => b.classList.contains('on')), t = $('#tabs'); t.style.setProperty('--tn', bs.length); if (i >= 0) t.style.setProperty('--ti', i); }
+const buzz = ms => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* 진동이 없는 폰 */ } };
+// 저장하고 창이 닫히면 가운데에 체크가 잠깐 뜬다
+function okPop() {
+  if (calm()) return; const p = document.createElement('div'); p.className = 'okp'; p.textContent = '✓'; document.body.appendChild(p);
+  p.animate([{ transform: 'translate(-50%,-50%) scale(.4)', opacity: 0 }, { transform: 'translate(-50%,-50%) scale(1.12)', opacity: 1, offset: .3 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: .45 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: .75 }, { transform: 'translate(-50%,-50%) scale(.9)', opacity: 0 }], { duration: 720, fill: 'both' });
+  setTimeout(() => p.remove(), 760);
+}
+// 달력: 고른 날짜 테두리가 미끄러져 가고, 달 숫자가 굴러가고, 근무·스티커가 바뀌면 톡 튄다
+function fxSnap() {
+  if (ui.tab !== 'cal' || seen.tab !== 'cal') return null; const c = $('#grid .cell.sel'), t = $('#app .top .title');
+  return { id: c ? c.dataset.id : '', r: c ? c.getBoundingClientRect() : null, html: c ? c.innerHTML : '', ttl: t ? t.textContent : '' };
+}
+function fxCal(pv) {
+  if (!pv || ui.tab !== 'cal' || calm()) return; const c = $('#grid .cell.sel'), t = $('#app .top .title');
+  if (t && pv.ttl && t.textContent !== pv.ttl) {
+    const n = x => { const m = x.match(/(\d+)\D+(\d+)/); return m ? m[1] * 12 + +m[2] : 0; }, up = n(t.textContent) > n(pv.ttl);
+    t.animate([{ transform: 'translateY(' + (up ? 12 : -12) + 'px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' }); return;
+  }
+  if (!c) return;
+  if (c.dataset.id === pv.id) { if (c.innerHTML !== pv.html) [...c.children].forEach(k => k.animate([{ transform: 'scale(.6)' }, { transform: 'scale(1.3)', offset: .55 }, { transform: 'none' }], { duration: 320, easing: 'ease-out' })); return; }
+  if (!pv.r) return;
+  const r = c.getBoundingClientRect(), g = document.createElement('div'); g.className = 'selring';
+  g.style.cssText = 'left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px;border-radius:' + getComputedStyle(c).borderRadius;
+  document.body.appendChild(g); c.classList.add('selmv');
+  g.animate([{ transform: 'translate(' + (pv.r.left - r.left) + 'px,' + (pv.r.top - r.top) + 'px)' }, { transform: 'none' }], { duration: 230, easing: 'cubic-bezier(.3,1.3,.5,1)' });
+  setTimeout(() => { g.remove(); c.classList.remove('selmv'); }, 235);
+}
+// 하위 화면: 왼쪽 끝을 잡고 오른쪽으로 밀면 뒤로 간다
+function edgeEl() { let e = $('#edge'); if (!e) { e = document.createElement('div'); e.id = 'edge'; e.hidden = true; document.body.appendChild(e); } return e; }
+let eb = null;
+document.addEventListener('pointerdown', e => { if (e.target.id === 'edge') eb = { x: e.clientX, y: e.clientY, t: performance.now(), dx: 0 }; });
+document.addEventListener('pointermove', e => { if (!eb) return; eb.dx = Math.max(0, e.clientX - eb.x); const a = $('#app'); a.style.transition = 'none'; a.style.transform = 'translateX(' + eb.dx + 'px)'; a.style.opacity = 1 - Math.min(.5, eb.dx / innerWidth); });
+function ebEnd(e) {
+  if (!eb) return; const g = eb, a = $('#app'); eb = null;
+  const clear = () => { a.style.transition = ''; a.style.transform = ''; a.style.opacity = ''; };
+  if (g.dx < 6) { clear(); if (e.type === 'pointerup') { const ed = edgeEl(); ed.hidden = true; const u = document.elementFromPoint(g.x, g.y); ed.hidden = !SUBS.includes(ui.tab); if (u) u.click(); } return; }
+  swHold();
+  if (e.type === 'pointerup' && (g.dx > innerWidth * .3 || (g.dx / Math.max(1, performance.now() - g.t) > 0.5 && g.dx > 30))) {
+    buzz(8); a.style.transition = 'transform .16s ease-in,opacity .16s'; a.style.transform = 'translateX(100%)'; a.style.opacity = 0;
+    setTimeout(() => { clear(); ACT.tab('cal'); render(); }, calm() ? 0 : 165); return;
+  }
+  a.style.transition = 'transform .2s cubic-bezier(.2,.8,.2,1),opacity .2s'; a.style.transform = ''; a.style.opacity = ''; setTimeout(clear, 220);
+}
+document.addEventListener('pointerup', ebEnd); document.addEventListener('pointercancel', ebEnd);
+// 장보기·할 일: 줄을 꾹 눌러 위아래로 끌면 같은 날 묶음 안에서 순서가 바뀐다
+let ro = null;
+document.addEventListener('pointerdown', e => {
+  if (ui.tab !== 'list' || ro || (e.pointerType === 'mouse' && e.button)) return;
+  const el = e.target.closest('#app .li:not(.bin)'); if (!el || e.target.closest('input,button')) return;
+  const idEl = el.querySelector('[data-id]'); if (!idEl) return;
+  const d = ro = { el, id: idEl.dataset.id, x: e.clientX, y: e.clientY, on: false };
+  d.timer = setTimeout(() => {
+    if (ro !== d || !document.body.contains(el) || (sw && sw.on)) { ro = null; return; }
+    sw = null; d.on = true; d.y0 = d.y; d.h = el.offsetHeight; const dn = el.classList.contains('done');
+    d.sibs = [...el.parentElement.children].filter(x => x.classList.contains('li') && x.classList.contains('done') === dn); d.i0 = d.i = d.sibs.indexOf(el);
+    el.classList.add('drg'); buzz(15);
+  }, 380);
+});
+document.addEventListener('pointermove', e => {
+  const d = ro; if (!d) return;
+  if (!d.on) { if (Math.abs(e.clientX - d.x) > 10 || Math.abs(e.clientY - d.y) > 10) { clearTimeout(d.timer); ro = null; } else { d.x = e.clientX; d.y = e.clientY; } return; }
+  const dy = Math.max(-d.i0 * d.h, Math.min((d.sibs.length - 1 - d.i0) * d.h, e.clientY - d.y0));
+  d.el.style.transform = 'translateY(' + dy + 'px) scale(1.02)'; d.i = Math.max(0, Math.min(d.sibs.length - 1, Math.round(d.i0 + dy / d.h)));
+  d.sibs.forEach((x, k) => { if (x === d.el) return; x.style.transition = 'transform .16s ease-out'; x.style.transform = k > d.i0 && k <= d.i ? 'translateY(' + -d.h + 'px)' : k < d.i0 && k >= d.i ? 'translateY(' + d.h + 'px)' : ''; });
+});
+function roEnd(drop) {
+  const d = ro; ro = null; if (!d) return; clearTimeout(d.timer); if (!d.on) return;
+  swHold(); const items = S.items || [], by = id => items.find(x => x.id === id), x = by(d.id);
+  if (drop && x && d.i !== d.i0) {
+    const ids = d.sibs.map(el => el.querySelector('[data-id]').dataset.id); ids.splice(d.i0, 1); ids.splice(d.i, 0, d.id);
+    const p = by(ids[d.i - 1]), n = by(ids[d.i + 1]), day = parse(ymd(new Date(x.at))).getTime();
+    x.at = Math.max(day, Math.min(day + 864e5 - 1, p && n ? (p.at + n.at) / 2 : p ? p.at + 1000 : n ? n.at - 1000 : x.at));
+    buzz(8); save(); render(); return;
+  }
+  d.el.classList.remove('drg'); d.sibs.forEach(el => { el.style.transition = ''; el.style.transform = ''; });
+}
+document.addEventListener('pointerup', () => roEnd(true)); document.addEventListener('pointercancel', () => roEnd(false));
+document.addEventListener('touchmove', e => { if (ro && ro.on) e.preventDefault(); }, { passive: false });
+document.addEventListener('contextmenu', e => { if (ui.tab === 'list' && e.target.closest && e.target.closest('#app .li:not(.bin)')) e.preventDefault(); });
 // 날짜 창: 아래로 내려가며 닫힌다
 function sheetOut(from) {
   const d = $('#dlg'); if (!d.open || d.dataset.out) return;
@@ -1843,7 +1925,7 @@ document.addEventListener('pointerdown', e => {
 document.addEventListener('pointermove', e => {
   if (!sw) return; const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
   if (!sw.on) { if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return; if (Math.abs(dy) > Math.abs(dx) || dx > 0) { sw = null; return; } sw.on = true; sw.el.classList.add('swp'); }
-  sw.dx = Math.min(0, dx); sw.el.style.transition = 'none'; sw.el.style.transform = 'translateX(' + sw.dx + 'px)'; sw.el.classList.toggle('swp-go', sw.dx < -90);
+  sw.dx = Math.min(0, dx); sw.el.style.transition = 'none'; sw.el.style.transform = 'translateX(' + sw.dx + 'px)'; if (sw.dx < -90 && !sw.el.classList.contains('swp-go')) buzz(10); sw.el.classList.toggle('swp-go', sw.dx < -90);
 });
 function swEnd(e) {
   if (!sw) return; const g = sw, el = g.el; sw = null; if (!g.on) return;
